@@ -1,4 +1,4 @@
-# cv-apexes
+# Computer Vision Apexes
 
 A personal shelf of the computer vision models that worked best in hands-on trials, ready to run one-off from a local web UI.
 
