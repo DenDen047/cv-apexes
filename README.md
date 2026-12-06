@@ -22,6 +22,12 @@ cp config.example.toml config.toml   # personal settings, not committed
 
 `config.toml` holds the settings that differ per person, such as the output folder and the Modal environment. Only the template `config.example.toml` is tracked by git.
 
+Some models need files that require a (free) registration, such as SMPL-X and MANO. Point `[assets]` in `config.toml` at the folder that holds their zips (a mounted network share works) and upload them once to a private Modal volume:
+
+```bash
+pixi run upload-assets
+```
+
 ## Usage
 
 ```bash

@@ -27,10 +27,10 @@ def upload() -> None:
     files = {SMPLX_ZIP: assets.smplx_zip, MANO_ZIP: assets.mano_zip}
     with volume().batch_upload(force=True) as batch:
         for remote_path, local_path in files.items():
-            if local_path is None or not local_path.expanduser().exists():
+            if local_path is None or not local_path.exists():
                 print(f"skip {remote_path}: {local_path or 'not set in config.toml'} not found")
                 continue
-            batch.put_file(local_path.expanduser(), remote_path)
+            batch.put_file(local_path, remote_path)
             print(f"upload {local_path} -> {VOLUME_NAME}:/{remote_path}")
 
 

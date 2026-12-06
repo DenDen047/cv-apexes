@@ -12,7 +12,10 @@ environment = "main"
 [assets]
 # Model files that need a (free) registration and cannot be redistributed.
 # `pixi run upload-assets` copies them once to a private Modal volume.
+# Folder that holds them; a mounted network share works too.
+dir = "~/Downloads"
+# Paths below are relative to `dir` (absolute paths also work).
 # SMPL-X v1.1 (NPZ+PKL) from https://smpl-x.is.tue.mpg.de
-smplx_zip = "~/Downloads/models_smplx_v1_1.zip"
+smplx_zip = "models_smplx_v1_1.zip"
 # MANO "Models & Code" from https://mano.is.tue.mpg.de
-mano_zip = "~/Downloads/mano_v1_2.zip"
+mano_zip = "mano_v1_2.zip"
