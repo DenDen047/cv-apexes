@@ -5,6 +5,8 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from PIL import Image
+from trimesh.visual import TextureVisuals
+from trimesh.visual.material import PBRMaterial
 
 TEXTURE_MAX_SIDE = 2048
 
@@ -75,7 +77,7 @@ def depth_to_glb(
     texture = Image.fromarray(rgb)
     texture.thumbnail((TEXTURE_MAX_SIDE, TEXTURE_MAX_SIDE))
     uv = np.stack([(u + 0.5) / width, 1 - (v + 0.5) / height], axis=-1).reshape(-1, 2)
-    material = trimesh.visual.material.PBRMaterial(
+    material = PBRMaterial(
         baseColorFactor=[0, 0, 0, 255],
         emissiveTexture=texture,
         emissiveFactor=[1.0, 1.0, 1.0],
@@ -86,7 +88,7 @@ def depth_to_glb(
     mesh = trimesh.Trimesh(
         vertices=vertices,
         faces=faces[keep],
-        visual=trimesh.visual.TextureVisuals(uv=uv, material=material),
+        visual=TextureVisuals(uv=uv, material=material),
         process=False,
     )
     mesh.remove_unreferenced_vertices()

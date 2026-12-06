@@ -7,6 +7,7 @@ Models are picked from papers by trying them on my own data, not by benchmark sc
 | Task | Model | What it does |
 |---|---|---|
 | Depth | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with an interactive 3D view |
+| Human motion | [ExMR](https://github.com/twehrbein/ExMR) | SMPL-X body, hand and foot motion from one video, with rendered videos, an animated 3D view and AMASS/BVH exports (needs SMPL-X and MANO) |
 
 ## Setup
 
