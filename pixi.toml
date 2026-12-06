@@ -24,6 +24,7 @@ default = ["dev"]
 
 [tasks]
 ui = "python -m cv_apexes.app"
+upload-assets = "python -m cv_apexes.assets"
 fmt = "ruff format ."
 lint = "ruff check ."
 typecheck = "pyrefly check"

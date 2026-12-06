@@ -21,11 +21,19 @@ class ModalSettings(BaseModel):
     environment: str | None = None
 
 
+class Assets(BaseModel):
+    """Model files that need registration and cannot be redistributed."""
+
+    smplx_zip: Path | None = None
+    mano_zip: Path | None = None
+
+
 class Config(BaseModel):
     """All personal settings."""
 
     paths: Paths = Paths()
     modal: ModalSettings = ModalSettings()
+    assets: Assets = Assets()
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:
