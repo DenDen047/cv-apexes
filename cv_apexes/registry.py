@@ -4,5 +4,6 @@ from types import ModuleType
 
 from cv_apexes.models.depth_pro_2 import ui as depth_pro_2
 from cv_apexes.models.exmr import ui as exmr
+from cv_apexes.models.terzi import ui as terzi
 
-MODELS: list[ModuleType] = [depth_pro_2, exmr]
+MODELS: list[ModuleType] = [depth_pro_2, exmr, terzi]
