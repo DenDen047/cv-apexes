@@ -6,9 +6,10 @@ from pathlib import Path
 import gradio as gr
 import numpy as np
 from matplotlib import colormaps
-from PIL import Image
+from PIL import Image, ImageOps
 
 from cv_apexes.config import load_config
+from cv_apexes.depth_mesh import depth_to_glb
 from cv_apexes.models.depth_pro_2 import remote
 from cv_apexes.remote import run_remote
 
@@ -29,7 +30,9 @@ def colorize(depth: np.ndarray) -> np.ndarray:
     return (colormaps["turbo"](normalized)[..., :3] * 255).astype(np.uint8)
 
 
-def run(image_path: str | None, model_name: str, f_px: float | None) -> tuple[np.ndarray, str, str]:
+def run(
+    image_path: str | None, model_name: str, f_px: float | None
+) -> tuple[np.ndarray, str, str, gr.Model3D]:
     """Estimate depth for the uploaded photo and save the results."""
     if image_path is None:
         raise gr.Error("Upload a photo first.")
@@ -49,13 +52,22 @@ def run(image_path: str | None, model_name: str, f_px: float | None) -> tuple[np
     npz_path = out_dir / f"{path.stem}-depth.npz"
     np.savez_compressed(npz_path, depth=depth, focallength_px=result["focallength_px"])
 
+    with Image.open(path) as photo:
+        rgb = np.asarray(ImageOps.exif_transpose(photo).convert("RGB"))
+    if rgb.shape[:2] != depth.shape:
+        rgb = np.asarray(Image.fromarray(rgb).resize(depth.shape[::-1]))
+    glb_path, view_distance = depth_to_glb(
+        rgb, depth, result["focallength_px"], out_dir / f"{path.stem}-mesh.glb"
+    )
+
     near, far = np.percentile(depth[np.isfinite(depth)], [1, 99])
     summary = (
         f"Focal length: {result['focallength_px']:.1f} px ({result['focal_source']})  \n"
         f"Depth (1st–99th percentile): {near:.2f} – {far:.2f} m  \n"
         f"Saved to `{out_dir}`"
     )
-    return colored, summary, str(npz_path)
+    mesh = gr.Model3D(value=str(glb_path), camera_position=(None, None, view_distance))
+    return colored, summary, str(npz_path), mesh
 
 
 def build() -> None:
@@ -73,11 +85,12 @@ def build() -> None:
             f_px = gr.Number(
                 value=None,
                 label="Focal length (px, optional)",
-                info="Leave empty to use EXIF or the built-in estimator.",
+                info="0 or empty: use EXIF or the built-in estimator.",
             )
             button = gr.Button("Run", variant="primary")
         with gr.Column():
             depth = gr.Image(label="Depth (red near, blue far)")
             summary = gr.Markdown()
             npz = gr.File(label="depth.npz (meters)")
-    button.click(run, inputs=[image, model_name, f_px], outputs=[depth, summary, npz])
+    mesh = gr.Model3D(label="3D (drag to rotate, scroll to zoom)", height=600)
+    button.click(run, inputs=[image, model_name, f_px], outputs=[depth, summary, npz, mesh])

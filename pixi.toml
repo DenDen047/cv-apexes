@@ -10,6 +10,7 @@ numpy = "*"
 pillow = "*"
 matplotlib-base = "*"
 pydantic = ">=2"
+trimesh = "*"
 
 [pypi-dependencies]
 # conda-forge's "modal" is an unrelated package; the Modal client is on PyPI.

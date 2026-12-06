@@ -6,7 +6,7 @@ Models are picked from papers by trying them on my own data, not by benchmark sc
 
 | Task | Model | What it does |
 |---|---|---|
-| Depth | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo |
+| Depth | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with an interactive 3D view |
 
 ## Setup
 
@@ -34,7 +34,7 @@ pixi run upload-assets
 pixi run ui
 ```
 
-Open http://127.0.0.1:7860, pick a task and a model, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`.
+Open http://127.0.0.1:7860, pick a task and a model, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom), and the `.glb` file is saved alongside.
 
 The first run of a model builds its Modal image and bakes the weights into it, which takes a few minutes. Later runs start in seconds.
 
