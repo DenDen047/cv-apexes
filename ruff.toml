@@ -1,0 +1,9 @@
+line-length = 100
+target-version = "py312"
+
+[lint]
+extend-select = ["D", "ANN", "I"]
+ignore = ["ANN202", "D100", "D104"]
+
+[lint.pydocstyle]
+convention = "numpy"

@@ -1,0 +1,8 @@
+project-includes = ["cv_apexes"]
+
+# remote.py files import libraries that exist only inside the Modal container.
+[[sub-config]]
+matches = "cv_apexes/models/*/remote.py"
+
+[sub-config.errors]
+missing-import = false

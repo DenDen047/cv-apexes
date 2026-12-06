@@ -1,16 +1,9 @@
 # Template for personal settings.
 # Copy this file to config.toml (ignored by git) and edit the copy.
 
-[zotero]
-# Zotero collection that holds the papers to try.
-library_type = "user"
-collection = "Computer Vision"
-
 [paths]
-# Your own images and videos to run the models on.
-data_dir = "./data"
-# Where results are written.
-output_dir = "./outputs"
+# Where results are written. Relative paths start at the repository root.
+output_dir = "outputs"
 
 [modal]
 # Modal environment that runs the GPU inference.

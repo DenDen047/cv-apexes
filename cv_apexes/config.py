@@ -1,0 +1,41 @@
+"""Personal settings read from config.toml, which git ignores."""
+
+import tomllib
+from pathlib import Path
+
+from pydantic import BaseModel
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = REPO_ROOT / "config.toml"
+
+
+class Paths(BaseModel):
+    """Local folders."""
+
+    output_dir: Path = Path("outputs")
+
+
+class ModalSettings(BaseModel):
+    """Where GPU inference runs."""
+
+    environment: str | None = None
+
+
+class Config(BaseModel):
+    """All personal settings."""
+
+    paths: Paths = Paths()
+    modal: ModalSettings = ModalSettings()
+
+
+def load_config(path: Path = CONFIG_PATH) -> Config:
+    """Read config.toml, falling back to defaults when it does not exist.
+
+    Relative paths are resolved against the repository root.
+    """
+    config = Config.model_validate(tomllib.loads(path.read_text())) if path.exists() else Config()
+    output_dir = config.paths.output_dir.expanduser()
+    if not output_dir.is_absolute():
+        output_dir = REPO_ROOT / output_dir
+    config.paths.output_dir = output_dir
+    return config

@@ -1,0 +1,29 @@
+[workspace]
+name = "cv-apexes"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+gradio = ">=6"
+numpy = "*"
+pillow = "*"
+matplotlib-base = "*"
+pydantic = ">=2"
+
+[pypi-dependencies]
+# conda-forge's "modal" is an unrelated package; the Modal client is on PyPI.
+modal = ">=1.2"
+
+[feature.dev.dependencies]
+ruff = "*"
+pyrefly = "*"
+
+[environments]
+default = ["dev"]
+
+[tasks]
+ui = "python -m cv_apexes.app"
+fmt = "ruff format ."
+lint = "ruff check ."
+typecheck = "pyrefly check"
