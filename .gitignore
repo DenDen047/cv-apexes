@@ -1,0 +1,11 @@
+# Personal settings: copy config.example.toml to config.toml
+config.toml
+
+# Inputs and outputs stay local
+data/
+outputs/
+
+# Python
+__pycache__/
+*.pyc
+.pixi/
