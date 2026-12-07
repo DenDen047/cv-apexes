@@ -32,6 +32,8 @@ class Assets(BaseModel):
     mano_zip: Path | None = None
     smpl_zip: Path | None = None
     prompthmr_dir: Path | None = None
+    foundation_stereo_dir: Path | None = None
+    fast_foundation_stereo_dir: Path | None = None
 
 
 class Config(BaseModel):
@@ -57,7 +59,9 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
     assets.dir = assets.dir.expanduser()
     if not assets.dir.is_absolute():
         assets.dir = REPO_ROOT / assets.dir
-    for field in ("smplx_zip", "mano_zip", "smpl_zip", "prompthmr_dir"):
+    for field in Assets.model_fields:
+        if field == "dir":
+            continue
         value = getattr(assets, field)
         if value is not None:
             setattr(assets, field, assets.dir / value.expanduser())

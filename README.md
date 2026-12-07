@@ -6,8 +6,9 @@ Models are picked from papers by trying them on my own data, not by benchmark sc
 
 | Task | Model | What it does |
 |---|---|---|
-| `image-to-depth` | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with an interactive 3D view |
-| `image-to-depth` | [MoGe-3](https://github.com/microsoft/MoGe) | Metric point map, depth, normals and field of view from one photo, with fine detail; a 3D view with the photo on the surface or shaded by the normals, and the full-resolution mesh and point cloud |
+| `image-to-depth` | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with a 3D view of the points or a surface through them |
+| `image-to-depth` | [MoGe-3](https://github.com/microsoft/MoGe) | Metric point map, depth, normals and field of view from one photo, with fine detail; a 3D view of the points or a surface through them, in the photo's colors or shaded by the normals, and the full-resolution mesh and point cloud |
+| `stereo-to-depth` | [FoundationStereo](https://github.com/NVlabs/FoundationStereo) | Disparity from a rectified stereo pair, with FoundationStereo's two checkpoints and Fast-FoundationStereo's three; given the camera matrix and baseline, also metric depth, a point cloud and a 3D view |
 | `video-to-human-motion` | [ExMR](https://github.com/twehrbein/ExMR) | SMPL-X body, hand and foot motion from one video, with rendered videos, an animated 3D view and AMASS/BVH exports (needs SMPL-X and MANO) |
 | `video-to-multiview-video` | [4DAnyone](https://github.com/ant-research/4DAnyone) | Synchronized videos of a person from up to dozens of viewpoints, from one video or photo and optional reference videos, with a mosaic of all views and a viewer you drag to orbit the person (needs SMPL-X) |
 | `image-to-garment-mesh` | [TERZI](https://github.com/emirhanbilgic/TERZI) | Separate 3D garment mesh on an SMPL-X body from one photo, with a 3D view that shows the garment and the body together or apart. All four TERZI models; the garments come from an automatic SAM mask, a mask you paint, or the whole outfit; the body from PromptHMR, SAM 3D Body or your own file (needs SMPL-X, SMPL and the PromptHMR files) |
@@ -38,7 +39,7 @@ pixi run upload-assets
 pixi run ui
 ```
 
-Open http://127.0.0.1:7860, pick a model from the list of tasks on the left, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom), and the `.glb` file is saved alongside.
+Open http://127.0.0.1:7860, pick a model from the list of tasks on the left, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom). Depth results show one point per pixel, with a point size slider that applies as you drag it, or a surface through the points.
 
 The first run of a model builds its Modal image and bakes the weights into it, which takes a few minutes. Later runs start in seconds.
 

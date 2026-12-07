@@ -25,3 +25,10 @@ smpl_zip = "SMPL_python_v.1.1.0.zip"
 # and body_models/ from the Google Drive folders in its scripts/fetch_data.sh and fetch_smplx.sh
 # (https://github.com/yufu-wang/PromptHMR; non-commercial license)
 prompthmr_dir = "PromptHMR"
+# FoundationStereo checkpoints from the Google Drive folder in https://github.com/NVlabs/FoundationStereo
+# (23-51-11 ViT-L and 11-33-40 ViT-S), each folder holding cfg.yaml and model_best_bp2.pth
+foundation_stereo_dir = "FoundationStereo"
+# Fast-FoundationStereo checkpoints from the Google Drive folder in
+# https://github.com/NVlabs/Fast-FoundationStereo (23-36-37, 20-26-39, 20-30-48, 15-44-51), each
+# folder holding cfg.yaml and model_best_bp2_serialize.pth. Both: non-commercial license
+fast_foundation_stereo_dir = "Fast-FoundationStereo"
