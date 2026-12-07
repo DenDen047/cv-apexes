@@ -7,6 +7,7 @@ Models are picked from papers by trying them on my own data, not by benchmark sc
 | Task | Model | What it does |
 |---|---|---|
 | `image-to-depth` | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with an interactive 3D view |
+| `image-to-depth` | [MoGe-3](https://github.com/microsoft/MoGe) | Metric point map, depth, normals and field of view from one photo, with fine detail; a 3D view with the photo on the surface or shaded by the normals, and the full-resolution mesh and point cloud |
 | `video-to-human-motion` | [ExMR](https://github.com/twehrbein/ExMR) | SMPL-X body, hand and foot motion from one video, with rendered videos, an animated 3D view and AMASS/BVH exports (needs SMPL-X and MANO) |
 | `image-to-garment-mesh` | [TERZI](https://github.com/emirhanbilgic/TERZI) | Separate 3D garment mesh on an SMPL-X body from one photo, with a 3D view that shows the garment and the body together or apart. All four TERZI models; the garments come from an automatic SAM mask, a mask you paint, or the whole outfit; the body from PromptHMR, SAM 3D Body or your own file (needs SMPL-X, SMPL and the PromptHMR files) |
 
