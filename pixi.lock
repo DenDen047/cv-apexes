@@ -23,6 +23,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/alsa-lib-1.2.16.1-h7cc23a3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/aom-3.15.3-pl5321h57e6904_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/audioop-lts-0.2.2-py312h1b36aeb_3.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/av-19.0.2-py312hc7def48_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/brotli-1.2.1-h505cf86_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/brotli-bin-1.2.1-h9908984_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/brotli-python-1.2.1-py312he9c40d5_1.conda
@@ -401,6 +402,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/_openmp_mutex-4.5-8_kmp_llvm.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/aom-3.15.3-pl5321h204ab31_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/audioop-lts-0.2.2-py312h7ac3c4f_3.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/av-19.0.2-py312hf4557c9_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/brotli-1.2.1-hf00d406_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/brotli-bin-1.2.1-he4a93e4_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/brotli-python-1.2.1-py312ha52686f_1.conda
@@ -610,6 +612,27 @@ packages:
   run_exports: {}
   size: 12950
   timestamp: 1789245165310
+- conda: https://conda.anaconda.org/conda-forge/linux-64/av-19.0.2-py312hc7def48_1.conda
+  sha256: babb9f75a222fdc274a73d1fdd081fc3e1ea61e928fbd28afb0901876a2f127e
+  md5: b311fd47f4e6a505dba3a910a826723d
+  depends:
+  - __glibc >=2.17,<3.0.a0
+  - ffmpeg >=9.0.2,<10.0a0
+  - libgcc >=15
+  - numpy >=1.22
+  - numpy >=1.25,<3
+  - pillow
+  - python >=3.12,<3.13.0a0
+  - python_abi 3.12.* *_cp312
+  license: BSD-3-Clause
+  license_family: BSD
+  purls:
+  - pkg:pypi/av?source=hash-mapping
+  run_exports:
+    weak:
+    - av >=19.0.2,<20.0a0
+  size: 1413182
+  timestamp: 1795306558138
 - conda: https://conda.anaconda.org/conda-forge/linux-64/brotli-1.2.1-h505cf86_1.conda
   sha256: 798c1c548204219c36741e061a1bac3db9345b2b5be4530bf78bdd039a781f94
   md5: a7f3124ba39281097cf8fa98531a1c2f
@@ -4980,6 +5003,26 @@ packages:
   run_exports: {}
   size: 16172
   timestamp: 1789245224583
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/av-19.0.2-py312hf4557c9_1.conda
+  sha256: fc508a8e71ce2cd675fd40ecdd1f58f68e332d294eab27d54b8efb09dc6de0a0
+  md5: 3f46870e569894db3edc593f7caa62d5
+  depends:
+  - __osx >=11.0
+  - ffmpeg >=9.0.2,<10.0a0
+  - numpy >=1.22
+  - numpy >=1.25,<3
+  - pillow
+  - python >=3.12,<3.13.0a0
+  - python_abi 3.12.* *_cp312
+  license: BSD-3-Clause
+  license_family: BSD
+  purls:
+  - pkg:pypi/av?source=hash-mapping
+  run_exports:
+    weak:
+    - av >=19.0.2,<20.0a0
+  size: 1174555
+  timestamp: 1795306445402
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/brotli-1.2.1-hf00d406_1.conda
   sha256: 9d9b0d04641caddc2176600a2b8aa51ec8c9a43f05cbe046c7e81171227d2fa6
   md5: a47c483ee7c1169d6f40d25decb737e1

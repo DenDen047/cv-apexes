@@ -4,6 +4,7 @@ from types import ModuleType
 
 import gradio as gr
 
+from cv_apexes.config import load_config
 from cv_apexes.registry import MODELS
 from cv_apexes.theme import CSS, build_theme, model_css
 
@@ -71,8 +72,13 @@ def main() -> None:
     css = CSS + "\n".join(
         model_css(slug(model), model.ACCENT) + getattr(model, "CSS", "") for model in MODELS
     )
+    # the output folder is served too, for viewers that load saved results by URL (4DAnyone)
     demo.queue(default_concurrency_limit=1).launch(
-        server_name="127.0.0.1", theme=build_theme(), css=css, footer_links=[]
+        server_name="127.0.0.1",
+        theme=build_theme(),
+        css=css,
+        footer_links=[],
+        allowed_paths=[str(load_config().paths.output_dir)],
     )
 
 

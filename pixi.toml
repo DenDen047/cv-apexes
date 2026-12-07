@@ -11,6 +11,7 @@ pillow = "*"
 matplotlib-base = "*"
 pydantic = ">=2"
 trimesh = "*"
+av = ">=19.0.2,<20"
 
 [pypi-dependencies]
 # conda-forge's "modal" is an unrelated package; the Modal client is on PyPI.
