@@ -13,6 +13,7 @@ Models are picked from papers by trying them on my own data, not by benchmark sc
 | `video-to-human-motion` | [GVHMR](https://github.com/zju3dv/GVHMR) | SMPL-X body motion of the main person in a video, in the camera and on the ground, with a static camera, SimpleVO or DPVO; rendered videos and an animated 3D view (needs SMPL-X and SMPL) |
 | `video-to-multiview-video` | [4DAnyone](https://github.com/ant-research/4DAnyone) | Synchronized videos of a person from up to dozens of viewpoints, from one video or photo and optional reference videos, with a mosaic of all views and a viewer you drag to orbit the person (needs SMPL-X) |
 | `image-to-garment-mesh` | [TERZI](https://github.com/emirhanbilgic/TERZI) | Separate 3D garment mesh on an SMPL-X body from one photo, with a 3D view that shows the garment and the body together or apart. All four TERZI models; the garments come from an automatic SAM mask, a mask you paint, or the whole outfit; the body from PromptHMR, SAM 3D Body or your own file (needs SMPL-X, SMPL and the PromptHMR files) |
+| `image-to-4d-face` | [Face Anything](https://github.com/kocasariumut/FaceAnything) | Depth, normals and canonical coordinates of a face from one photo or a video, consistent over time, with upstream's orbit videos and point tracks, per-frame point clouds and a 3D view that plays the frames |
 
 ## Setup
 
