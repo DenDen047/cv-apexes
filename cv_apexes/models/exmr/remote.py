@@ -1,11 +1,11 @@
 """GPU side of ExMR: only the reconstruction runs on Modal."""
 
-import json
 from typing import Any
 
 import modal
 import numpy as np
 
+from cv_apexes.animated_glb import animated_glb
 from cv_apexes.assets import MANO_ZIP, MOUNT_PATH, SMPLX_ZIP, volume
 
 REPO = "https://github.com/twehrbein/ExMR"
@@ -219,144 +219,6 @@ image = (
 # (about 250 kB each), so that the GLB of a 10 s clip stays under 40 MB
 GLB_FPS = 15
 GLB_MAX_FRAMES = 150
-ARRAY_BUFFER, ELEMENT_BUFFER = 34962, 34963  # glTF buffer view targets
-# scale of the hidden frames: Babylon.js (gr.Model3D) drops a node animated to exactly 0 for good
-HIDDEN = 1e-5
-
-
-def animated_glb(verts: np.ndarray, faces: np.ndarray, fps: float) -> bytes:
-    """Write a mesh sequence as a looping glTF animation (binary GLB) on a ground plane.
-
-    Each frame is its own mesh node; a step animation of the node scales shows one at a time
-    (the others shrink to ``HIDDEN``), which glTF viewers play more reliably than hundreds of
-    morph targets.
-
-    Parameters
-    ----------
-    verts
-        ``(T, V, 3)`` vertices in a y-up frame with the ground at y = 0, in meters.
-    faces
-        ``(F, 3)`` triangle vertex indices.
-    fps
-        Frame rate of ``verts``.
-
-    Returns
-    -------
-    bytes
-        The GLB file.
-    """
-    verts = np.ascontiguousarray(verts, dtype=np.float32)
-    faces = np.ascontiguousarray(faces, dtype=np.uint32)
-    num_frames = len(verts)
-    blob = bytearray()
-    views: list[dict] = []
-    accessors: list[dict] = []
-
-    def add(array: np.ndarray, kind: str, target: int | None = None, bounds: bool = False) -> int:
-        component = 5125 if array.dtype == np.uint32 else 5126  # UNSIGNED_INT or FLOAT
-        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": array.nbytes}
-        if target is not None:
-            view["target"] = target
-        blob.extend(array.tobytes())
-        blob.extend(b"\0" * (-len(blob) % 4))
-        views.append(view)
-        accessor = {
-            "bufferView": len(views) - 1,
-            "componentType": component,
-            "count": len(array),
-            "type": kind,
-        }
-        if bounds:  # required for positions and animation times
-            accessor["min"] = np.atleast_1d(array.min(axis=0)).tolist()
-            accessor["max"] = np.atleast_1d(array.max(axis=0)).tolist()
-        accessors.append(accessor)
-        return len(accessors) - 1
-
-    # per-vertex normals: the area-weighted normals of the faces around each vertex
-    corners = verts[:, faces]  # (T, F, 3, 3)
-    face_normals = np.cross(
-        corners[:, :, 1] - corners[:, :, 0], corners[:, :, 2] - corners[:, :, 0]
-    )
-    normals = np.zeros((verts.shape[1], num_frames, 3), dtype=np.float32)  # vertex axis first
-    for k in range(3):
-        np.add.at(normals, faces[:, k], face_normals.transpose(1, 0, 2))
-    normals = normals.transpose(1, 0, 2)
-    normals /= np.maximum(np.linalg.norm(normals, axis=-1, keepdims=True), 1e-12)
-
-    indices = add(faces.reshape(-1), "SCALAR", ELEMENT_BUFFER)
-    meshes, nodes = [], []
-    for t in range(num_frames):
-        position = add(verts[t], "VEC3", ARRAY_BUFFER, bounds=True)
-        normal = add(normals[t], "VEC3", ARRAY_BUFFER)
-        primitive = {"attributes": {"POSITION": position, "NORMAL": normal}, "indices": indices}
-        meshes.append({"primitives": [{**primitive, "material": 0}]})
-        nodes.append({"mesh": t, "scale": [1.0 if t == 0 else HIDDEN] * 3})
-
-    # a ground square under the whole motion, facing up
-    low, high = verts[..., [0, 2]].min(axis=(0, 1)) - 1.0, verts[..., [0, 2]].max(axis=(0, 1)) + 1.0
-    ground = np.array(
-        [[low[0], 0, low[1]], [low[0], 0, high[1]], [high[0], 0, high[1]], [high[0], 0, low[1]]],
-        dtype=np.float32,
-    )
-    ground_position = add(ground, "VEC3", ARRAY_BUFFER, bounds=True)
-    ground_normal = add(np.array([[0, 1, 0]] * 4, dtype=np.float32), "VEC3", ARRAY_BUFFER)
-    ground_indices = add(np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32), "SCALAR", ELEMENT_BUFFER)
-    meshes.append(
-        {
-            "primitives": [
-                {
-                    "attributes": {"POSITION": ground_position, "NORMAL": ground_normal},
-                    "indices": ground_indices,
-                    "material": 1,
-                }
-            ]
-        }
-    )
-    nodes.append({"mesh": num_frames})
-
-    # frame t is shown from t / fps to (t + 1) / fps: one more key holds the last frame
-    times = add(np.arange(num_frames + 1, dtype=np.float32) / fps, "SCALAR", bounds=True)
-    samplers, channels = [], []
-    for t in range(num_frames):
-        scale = np.full((num_frames + 1, 3), HIDDEN, dtype=np.float32)
-        scale[t] = 1.0
-        if t == num_frames - 1:
-            scale[num_frames] = 1.0
-        samplers.append({"input": times, "output": add(scale, "VEC3"), "interpolation": "STEP"})
-        channels.append({"sampler": t, "target": {"node": t, "path": "scale"}})
-
-    def material(name: str, color: list[float]) -> dict:
-        pbr = {"baseColorFactor": color, "metallicFactor": 0.0, "roughnessFactor": 0.8}
-        return {"name": name, "pbrMetallicRoughness": pbr, "doubleSided": True}
-
-    gltf = {
-        "asset": {"version": "2.0", "generator": "cv-apexes"},
-        "scene": 0,
-        "scenes": [{"nodes": list(range(num_frames + 1))}],
-        "nodes": nodes,
-        "meshes": meshes,
-        "materials": [
-            material("body", [0.3, 0.5, 0.85, 1.0]),
-            material("ground", [0.35] * 3 + [1.0]),
-        ],
-        "animations": [{"name": "motion", "samplers": samplers, "channels": channels}],
-        "accessors": accessors,
-        "bufferViews": views,
-        "buffers": [{"byteLength": len(blob)}],
-    }
-    header = json.dumps(gltf, separators=(",", ":")).encode()
-    header += b" " * (-len(header) % 4)
-    length = 12 + 8 + len(header) + 8 + len(blob)
-    return b"".join(
-        [
-            np.array([0x46546C67, 2, length], dtype="<u4").tobytes(),  # "glTF", version 2
-            np.array([len(header), 0x4E4F534A], dtype="<u4").tobytes(),  # JSON chunk
-            header,
-            np.array([len(blob), 0x004E4942], dtype="<u4").tobytes(),  # BIN chunk
-            bytes(blob),
-        ]
-    )
-
 
 app = modal.App("cv-apexes-exmr", image=image)
 
