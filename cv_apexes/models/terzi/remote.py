@@ -4,8 +4,21 @@ import modal
 
 from cv_apexes.assets import MOUNT_PATH, SMPLX_ZIP, volume
 from cv_apexes.config import load_config
+from cv_apexes.models.terzi import prompthmr
 
-MODEL_NAMES = ("terzi", "terzi_student")
+# The masked models generate only the garments a garment mask selects; the students sample in one
+# step instead of 12 + 12
+MODEL_NAMES = ("terzi", "terzi_masked", "terzi_student", "terzi_masked_student")
+MASKED_MODELS = ("terzi_masked", "terzi_masked_student")
+# Hole filling of the garment surface: patch (TERZI's default) fills every hole, using the body
+# for large ones; fast fills only holes below 10 cm, as in the paper's numbers
+HOLES = ("patch", "fast", "none")
+# Where the SMPL-X body comes from. PromptHMR is what the paper and the owner's trial used;
+# SAM 3D Body is mapped from its MHR mesh; "uploaded" takes the caller's vertices.
+BODY_SOURCES = ("prompthmr", "sam3dbody", "uploaded")
+BODY_LABELS = {"prompthmr": "PromptHMR", "sam3dbody": "SAM 3D Body", "uploaded": "uploaded"}
+# Parts of the automatic garment mask, as in the trial's sam_garment_mask.py
+GARMENT_PARTS = ("top", "bottom")
 
 TERZI_REPO = "https://github.com/emirhanbilgic/TERZI"
 TERZI_REVISION = "7a02a2c9db1e178b4ada8a29ea0165a96a9930bd"  # TRELLIS.2 submodule at 5565d24
@@ -61,8 +74,13 @@ HF_REPOS = {
         ["*.json", "*.py", "*.safetensors"],
     ),
     "facebook/sam-3d-body-dinov3": ("11aaa346c7204874a1cbafe3d39a979080b2c55a", None),
+    "facebook/sam-vit-huge": (
+        "87aecf0df4ce6b30cd7de76e87673c49644bdf67",
+        ["config.json", "preprocessor_config.json", "model.safetensors"],
+    ),
 }
 SAM3D_HF = "facebook/sam-3d-body-dinov3"
+SAM_HF = "facebook/sam-vit-huge"
 # Triton compiles and FlexGEMM autotunes the sparse-convolution kernels on first use, which took
 # about two minutes on a fresh container. Both caches are kept on this volume across runs.
 CACHE_DIR = "/cache"
@@ -217,6 +235,19 @@ image = (
 
 app = modal.App("cv-apexes-terzi", image=image)
 
+
+@app.function(
+    image=prompthmr.image,
+    gpu=["L4", "A10"],
+    memory=32768,
+    timeout=600,
+    volumes={MOUNT_PATH: volume()},
+)
+def estimate_prompthmr(image_png: bytes, box: list[float], K: list[list[float]]) -> dict:
+    """PromptHMR body in its own container; see ``prompthmr.estimate``."""
+    return prompthmr.estimate(image_png, box, K)
+
+
 with image.imports():
     import gc
     import io
@@ -290,8 +321,89 @@ def _estimate_body(image: "np.ndarray", mask: "np.ndarray", K: "np.ndarray") -> 
     return np.einsum("nk,nkd->nd", mapping["baryc_coords"], triangles)
 
 
-def _viewer_scene(garment: "trimesh.Trimesh", body: "trimesh.Trimesh") -> bytes:
-    """GLB with the body and the garment, upright and centered, for the browser viewer.
+def _auto_garment_mask(
+    image: "np.ndarray",
+    person: "np.ndarray",
+    vertices: "np.ndarray",
+    K: "np.ndarray",
+    parts: tuple[str, ...],
+) -> "np.ndarray":
+    """Garment mask from SAM ViT-H, prompted with points from the body's projected joints.
+
+    This is the trial's ``sam_garment_mask.py``: the top is prompted on the spine and the bottom
+    on the thighs and shins, with negative points on the head, elbows and wrists and on the other
+    part. Each part keeps SAM's highest-scoring mask; their union is cut to the person mask.
+    """
+    from transformers import SamModel, SamProcessor
+
+    joints = np.load(_smplx_model())["J_regressor"] @ vertices.astype(np.float64)
+
+    def mid(a: int, b: int, t: float = 0.5) -> "np.ndarray":
+        return (1 - t) * joints[a] + t * joints[b]
+
+    def uv(point: "np.ndarray") -> "np.ndarray":
+        return np.array(
+            [
+                K[0, 0] * point[0] / point[2] + K[0, 2],
+                K[1, 1] * point[1] / point[2] + K[1, 2],
+            ]
+        )
+
+    height, width = person.shape
+    top = [mid(3, 6), joints[6], mid(6, 9)]
+    bottom = [mid(1, 4, 0.4), mid(2, 5, 0.4), mid(4, 7, 0.4), mid(5, 8, 0.4)]
+    negative = [joints[i] for i in (15, 18, 19, 20, 21)]
+    prompts = {"top": (top, bottom[:2]), "bottom": (bottom, top[1:2])}
+
+    def in_image(p: "np.ndarray") -> bool:
+        return 0 <= p[0] < width and 0 <= p[1] < height
+
+    processor = SamProcessor.from_pretrained(SAM_HF)
+    model = SamModel.from_pretrained(SAM_HF).cuda().eval()
+    embeddings = None
+    masks = []
+    for part in parts:
+        positive, extra = prompts[part]
+        pos = [p for p in map(uv, positive) if in_image(p) and person[int(p[1]), int(p[0])]]
+        neg = [p for p in map(uv, negative + extra) if in_image(p)]
+        if not pos:
+            continue  # this part is out of the photo
+        points = [[[float(x), float(y)] for x, y in pos + neg]]
+        labels = [[1] * len(pos) + [0] * len(neg)]
+        inputs = processor(
+            Image.fromarray(image),
+            input_points=[points],
+            input_labels=[labels],
+            return_tensors="pt",
+        ).to("cuda")
+        with torch.no_grad():
+            if embeddings is None:
+                embeddings = model.get_image_embeddings(inputs["pixel_values"])
+            out = model(
+                image_embeddings=embeddings,
+                input_points=inputs["input_points"],
+                input_labels=inputs["input_labels"],
+                multimask_output=True,
+            )
+        candidates = processor.image_processor.post_process_masks(
+            out.pred_masks.cpu(),
+            inputs["original_sizes"].cpu(),
+            inputs["reshaped_input_sizes"].cpu(),
+        )[0][0].numpy()
+        best = int(np.argmax(out.iou_scores[0, 0].cpu().numpy()))
+        masks.append(candidates[best] & person)
+    del model
+    _free()
+    if not masks or not np.any(masks):
+        raise ValueError("The automatic garment mask found no garment; paint the garments instead.")
+    return np.any(masks, axis=0)
+
+
+def _viewer_scenes(garment: "trimesh.Trimesh", body: "trimesh.Trimesh") -> dict[str, bytes]:
+    """GLBs of the body and the garment, upright and centered, for the browser viewer.
+
+    ``both`` holds the two meshes; ``garment`` and ``body`` hold one each, placed exactly as in
+    ``both``, so switching between them keeps the view.
 
     The garment's triangle winding is not consistent, so it gets one normal per face and
     double-sided materials, as TERZI's README advises for rendering.
@@ -301,7 +413,7 @@ def _viewer_scene(garment: "trimesh.Trimesh", body: "trimesh.Trimesh") -> bytes:
 
     flip = np.diag([1.0, -1.0, -1.0])  # camera frame (y down, z forward) to y up, facing us
     center = (body.vertices.min(0) + body.vertices.max(0)) / 2
-    scene = trimesh.Scene()
+    parts = {}
     for name, mesh, color in (
         ("body", body, [200, 200, 200, 255]),
         ("garment", garment, [214, 96, 64, 255]),
@@ -315,8 +427,15 @@ def _viewer_scene(garment: "trimesh.Trimesh", body: "trimesh.Trimesh") -> bytes:
             )
         )
         _ = part.vertex_normals  # cached normals are written to the GLB
-        scene.add_geometry(part, geom_name=name)
-    return scene.export(file_type="glb")
+        parts[name] = part
+    scenes = {"both": ("body", "garment"), "garment": ("garment",), "body": ("body",)}
+    glbs = {}
+    for key, names in scenes.items():
+        scene = trimesh.Scene()
+        for name in names:
+            scene.add_geometry(parts[name], geom_name=name)
+        glbs[key] = scene.export(file_type="glb")
+    return glbs
 
 
 def _png(array: "np.ndarray | Image.Image") -> bytes:
@@ -337,8 +456,12 @@ def predict(
     image_bytes: bytes,
     model_name: str,
     seed: int,
+    body_source: str,
     body_npz: bytes | None,
     focal_px: float | None,
+    garment_mask_png: bytes | None = None,
+    auto_mask_parts: tuple[str, ...] = (),
+    holes: str = "patch",
 ) -> dict:
     """Generate the garment mesh of the person in one photo.
 
@@ -350,19 +473,30 @@ def predict(
         One of ``MODEL_NAMES``.
     seed
         Sampling seed; the same seed gives the same garment.
+    body_source
+        One of ``BODY_SOURCES``.
     body_npz
-        Optional ``.npz`` with SMPL-X ``vertices`` in the camera frame (meters; x right, y down,
-        z forward). ``None`` estimates the body with SAM 3D Body.
+        With ``body_source="uploaded"``: an ``.npz`` with SMPL-X ``vertices`` in the camera frame
+        (meters; x right, y down, z forward).
     focal_px
-        Focal length in pixels, with the principal point at the image center. Required with
-        ``body_npz``. ``None`` uses the image diagonal, SAM 3D Body's default.
+        Focal length in pixels, with the principal point at the image center. Required for an
+        uploaded body. ``None`` uses the image diagonal, the default of both estimators.
+    garment_mask_png
+        For the masked models: a PNG the size of the photo, white over the garments to generate.
+    auto_mask_parts
+        For the masked models without ``garment_mask_png``: the parts of ``GARMENT_PARTS`` the
+        automatic mask covers.
+    holes
+        One of ``HOLES``.
 
     Returns
     -------
     dict
-        Meshes as file bytes (``garment_glb``, ``garment_obj``, ``body_glb``, ``scene_glb``),
-        ``cond_png`` (TERZI's input crop), ``mask_png``, ``body_vertices`` and ``K``, and
-        ``stats`` (timings, GPU, peak memory, mesh size).
+        Meshes as file bytes (``garment_glb``, ``garment_obj``, ``body_glb``, and the viewer
+        scenes ``scene_glb``, ``scene_garment_glb`` and ``scene_body_glb``),
+        ``cond_png`` (TERZI's input crop), ``mask_png``, ``garment_mask_png`` (the mask used, or
+        ``None``), ``body_vertices`` and ``K``, and ``stats`` (timings, GPU, peak memory, mesh
+        size).
     """
     from terzi import TerziPipeline, load_body
 
@@ -374,37 +508,82 @@ def predict(
     focal = focal_px or float(np.hypot(height, width))
     K = np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]])
     smplx_model = _smplx_model()
+    if body_source not in BODY_SOURCES:
+        raise ValueError(f"Unknown body source {body_source!r}.")
+    if body_source == "uploaded" and not body_npz:
+        raise ValueError("Upload a body file, or choose an estimator.")
+    garment_mask = None
+    mask_source = None
+    if model_name in MASKED_MODELS:
+        if garment_mask_png is not None:
+            garment_mask = np.asarray(Image.open(io.BytesIO(garment_mask_png)).convert("L"))
+            if garment_mask.shape != (height, width):
+                raise ValueError(
+                    f"The garment mask is {garment_mask.shape}, the photo {(height, width)}."
+                )
+            if not garment_mask.any():
+                raise ValueError("The garment mask is empty.")
+            garment_mask = garment_mask > 127
+            mask_source = "painted"
+        elif auto_mask_parts and set(auto_mask_parts) <= set(GARMENT_PARTS):
+            mask_source = "auto: " + " + ".join(auto_mask_parts)
+        else:
+            raise ValueError(f"{model_name} needs a garment mask: paint it or pick parts.")
 
     mask = _person_mask(image)
     timings["mask"] = time.perf_counter() - start
 
     step = time.perf_counter()
-    if body_npz is None:
+    if body_source == "prompthmr":
+        ys, xs = np.nonzero(mask)
+        box = [float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]
+        estimate = estimate_prompthmr.remote(_png(image), box, K.tolist())
+        body = load_body(vertices=estimate["vertices"], smplx_model=smplx_model)
+    elif body_source == "sam3dbody":
         body = load_body(vertices=_estimate_body(image, mask, K), smplx_model=smplx_model)
     else:
         with tempfile.NamedTemporaryFile(suffix=".npz") as file:
-            file.write(body_npz)
+            file.write(body_npz or b"")
             file.flush()
             body = load_body(file.name, smplx_model=smplx_model)
     timings["body"] = time.perf_counter() - step
 
     step = time.perf_counter()
+    if mask_source is not None and garment_mask is None:
+        garment_mask = _auto_garment_mask(image, mask, body.vertices, K, tuple(auto_mask_parts))
+    timings["garment_mask"] = time.perf_counter() - step
+
+    step = time.perf_counter()
     pipe = TerziPipeline.from_pretrained(model_name)
     timings["load"] = time.perf_counter() - step
     step = time.perf_counter()
-    out = pipe(image, mask.astype(np.uint8) * 255, K, body, seed=seed, holes="patch")
+    out = pipe(
+        image,
+        mask.astype(np.uint8) * 255,
+        K,
+        body,
+        garment_mask=None if garment_mask is None else garment_mask.astype(np.uint8) * 255,
+        seed=seed,
+        holes=holes,
+    )
     torch.cuda.synchronize()
     timings["generate"] = time.perf_counter() - step
     timings["total"] = time.perf_counter() - start
     cache.commit()
 
+    scenes = _viewer_scenes(out.garment, out.body)
     return {
         "garment_glb": out.garment.export(file_type="glb"),
         "garment_obj": out.garment.export(file_type="obj").encode(),
         "body_glb": out.body.export(file_type="glb"),
-        "scene_glb": _viewer_scene(out.garment, out.body),
+        "scene_glb": scenes["both"],
+        "scene_garment_glb": scenes["garment"],
+        "scene_body_glb": scenes["body"],
         "cond_png": _png(out.cond),
         "mask_png": _png(mask.astype(np.uint8) * 255),
+        "garment_mask_png": None
+        if garment_mask is None
+        else _png(garment_mask.astype(np.uint8) * 255),
         "body_vertices": body.vertices.astype(np.float32),
         "K": K,
         "stats": {
@@ -413,7 +592,8 @@ def predict(
             "peak_memory_gb": torch.cuda.max_memory_allocated() / 2**30,
             "vertices": len(out.garment.vertices),
             "faces": len(out.garment.faces),
-            "body_source": "SAM 3D Body" if body_npz is None else "uploaded",
+            "body_source": BODY_LABELS[body_source],
+            "garment_mask_source": mask_source,
             "focal_source": "given" if focal_px else "image diagonal",
         },
     }

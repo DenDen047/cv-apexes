@@ -1,6 +1,7 @@
 """GPU side of ExMR: only the reconstruction runs on Modal."""
 
 import json
+from typing import Any
 
 import modal
 import numpy as np
@@ -27,7 +28,7 @@ NVDIFFRAST = (
 )
 
 # Model files at the revisions of ExMR's tools/download_models.py: (URL, path in CHECKPOINT_DIR).
-# YOLO11x and DPVO are left out, they are only used by the "accurate" mode.
+# YOLO11x and DPVO, which only the "accurate" mode uses by default, are added further down.
 EXMR_HF = "https://huggingface.co/twehrbein/ExMR/resolve/8debd2e34262fcc63384f7e04d39ca784b0aec21"
 SAPIENS2_HF = (
     "https://huggingface.co/facebook/sapiens2-pose-1b/resolve/"
@@ -60,15 +61,71 @@ GATED_FILES = tuple(
     for name in ("model.ckpt", "model_config.yaml", "assets/mhr_model.pt")
 )
 
-# The "fast" and "balanced" modes of ExMR's tools/demo.py
+# The modes of ExMR's tools/demo.py: person detector, 2D keypoints and camera motion
 MODES = {
-    "fast": {"detector": "yolo11m", "pose_backend": "rtmw", "sapiens2_resolution": "448x336"},
+    "fast": {
+        "detector": "yolo11m",
+        "pose_backend": "rtmw",
+        "sapiens2_resolution": "448x336",
+        "vo": "simplevo",
+    },
     "balanced": {
         "detector": "yolo11m",
         "pose_backend": "sapiens2",
         "sapiens2_resolution": "448x336",
+        "vo": "simplevo",
+    },
+    "accurate": {
+        "detector": "yolo11x",
+        "pose_backend": "sapiens2",
+        "sapiens2_resolution": "1024x768",
+        "vo": "dpvo",
     },
 }
+# The choices for each part of a mode, as ExMR's Options checks them; the first is its default
+PARTS = {
+    "detector": ("yolo11m", "yolo11x"),
+    "pose_backend": ("sapiens2", "rtmw"),
+    "sapiens2_resolution": ("448x336", "576x432", "1024x768"),
+    "vo": ("simplevo", "dpvo"),
+}
+SMOOTHING = ("global", "both", "none")  # temporal smoothing of the output; "global" is the default
+
+# YOLO11x and DPVO. DPVO is built from the submodule pinned in ExMR, with ExMR's patch for torch
+# >= 2.7, following ExMR's docs/INSTALL.md: Eigen 3.4.0, torch-scatter, numba and pypose, compiled
+# with nvcc 12.8 from NVIDIA's Debian 12 repository at the CUDA versions torch 2.8.0+cu128 ships.
+# The dev packages provide the cuBLAS, cuSPARSE and cuSOLVER headers that torch's own headers include.
+YOLO11X_SHA256 = "7bc158aa95c0ebfdd87f70f01653c1131b93e92522dbe15c228bcd742e773a24"
+CUDA_KEYRING = (
+    "https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/"
+    "cuda-keyring_1.1-1_all.deb"
+)
+CUDA_KEYRING_SHA256 = "e7f219eab6fe4819cdb5c15b98233dc3420302d9c00883219cd3d896857cf48d"
+CUDA_PACKAGES = (
+    "cuda-nvcc-12-8=12.8.93-1",
+    "cuda-nvvm-12-8=12.8.93-1",
+    "cuda-crt-12-8=12.8.93-1",
+    "cuda-cudart-dev-12-8=12.8.90-1",
+    "cuda-cudart-12-8=12.8.90-1",
+    "cuda-driver-dev-12-8=12.8.90-1",
+    "cuda-cccl-12-8=12.8.90-1",
+    "libcublas-dev-12-8=12.8.4.1-1",
+    "libcublas-12-8=12.8.4.1-1",
+    "libcusparse-dev-12-8=12.5.8.93-1",
+    "libcusparse-12-8=12.5.8.93-1",
+    "libcusolver-dev-12-8=11.7.3.90-1",
+    "libcusolver-12-8=11.7.3.90-1",
+)
+CUDA_HOME = "/usr/local/cuda-12.8"
+CUDA_ARCHS = "8.6;8.9"  # A10 and L4, the GPUs of predict below
+EIGEN = "https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.zip"
+EIGEN_SHA256 = "eba3f3d414d2f8cba2919c78ec6daab08fc71ba2ba4ae502b7e5d4d99fc02cda"
+TORCH_SCATTER = (
+    "https://data.pyg.org/whl/torch-2.8.0%2Bcu128/"
+    "torch_scatter-2.1.2%2Bpt28cu128-cp312-cp312-linux_x86_64.whl"
+    "#sha256=372005c58c8ab7a96c8e971abe008bfbe5933f5c526d5d3419a48482381d1d47"
+)
+DPVO_DIR = f"{CODE_DIR}/third_party/DPVO"
 
 
 def _curl(url: str, rel: str, header: str = "") -> str:
@@ -126,6 +183,33 @@ image = (
         "--only exmr smplx mano sapiens2 rtmw sam3d hamer "
         f"--smplx_zip {MOUNT_PATH}/{SMPLX_ZIP} --mano_zip {MOUNT_PATH}/{MANO_ZIP}",
         volumes={MOUNT_PATH: volume()},
+    )
+    # YOLO11x and DPVO come after the rest, so that adding them left the layers above cached
+    .run_commands(
+        f"curl -fsSL -o /tmp/keyring.deb {CUDA_KEYRING} "
+        f"&& echo '{CUDA_KEYRING_SHA256}  /tmp/keyring.deb' | sha256sum -c "
+        "&& dpkg -i /tmp/keyring.deb && rm /tmp/keyring.deb",
+        "apt-get update && apt-get install -y --no-install-recommends " + " ".join(CUDA_PACKAGES),
+    )
+    .run_commands(
+        f"cd {CODE_DIR} && git submodule update --init third_party/DPVO "
+        "&& git -C third_party/DPVO apply ../patches/DPVO-torch2.7.patch",
+        f"curl -fsSL --retry 5 -o /tmp/eigen.zip {EIGEN} "
+        f"&& echo '{EIGEN_SHA256}  /tmp/eigen.zip' | sha256sum -c "
+        f"&& python -m zipfile -e /tmp/eigen.zip {DPVO_DIR}/thirdparty && rm /tmp/eigen.zip",
+        f"pip install '{TORCH_SCATTER}' numba==0.68.0 llvmlite==0.50.0 pypose==0.7.2 "
+        f"ninja==1.13.0 -c {CODE_DIR}/constraints.txt",
+        f"cd {CODE_DIR} && CUDA_HOME={CUDA_HOME} TORCH_CUDA_ARCH_LIST='{CUDA_ARCHS}' "
+        "pip install --no-build-isolation --no-deps -e third_party/DPVO",
+        # import the compiled extensions and DPVO's network once, so a broken build fails here
+        # (dpvo.dpvo itself puts a tensor on the GPU when imported; the builder has none)
+        'python -c "import torch, cuda_corr, cuda_ba, lietorch_backends, dpvo.net"',
+    )
+    .run_commands(
+        _curl(f"{YOLO_URL}/yolo11x.pt", "yolo/yolo11x.pt"),
+        f"echo '{YOLO11X_SHA256}  {CHECKPOINT_DIR}/yolo/yolo11x.pt' | sha256sum -c",
+        # DPVO's weights come from a zip on Dropbox; the script checks them (and both YOLO files)
+        f"cd {CODE_DIR} && python tools/download_models.py --verify --only yolo dpvo",
     )
     # this module imports cv_apexes.assets, which imports cv_apexes.config
     .pip_install("pydantic==2.14.4")
@@ -279,6 +363,7 @@ app = modal.App("cv-apexes-exmr", image=image)
 with image.imports():
     import logging
     import tempfile
+    import time
     from pathlib import Path
 
     import torch
@@ -288,17 +373,7 @@ with image.imports():
 
 
 @app.function(gpu=["L4", "A10"], cpu=4.0, timeout=1800)
-def predict(
-    video_bytes: bytes,
-    name: str,
-    suffix: str,
-    mode: str,
-    static_cam: bool,
-    snap_to_ground: bool,
-    f_mm: float | None,
-    start: float | None,
-    end: float | None,
-) -> dict[str, bytes]:
+def predict(video_bytes: bytes, name: str, suffix: str, settings: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the SMPL-X body, hand and foot motion of the main person in a video.
 
     Parameters
@@ -309,42 +384,39 @@ def predict(
         Video name without extension; the output files are named after it.
     suffix
         File extension of the video, such as ``.mp4``.
-    mode
-        One of ``MODES``.
-    static_cam
-        The camera does not move: no camera motion is estimated.
-    snap_to_ground
-        Keep the world-frame motion on a single flat ground.
-    f_mm
-        Focal length in mm, 35 mm equivalent. ``None`` assumes a 53 degree diagonal field of view.
-    start, end
-        Only the part of the video between these times in seconds. ``None`` means its start or end.
+    settings
+        Keyword arguments of ExMR's ``Options``, which checks them: the parts of a mode
+        (``detector``, ``pose_backend``, ``sapiens2_resolution``, ``vo``; see ``PARTS``),
+        ``static_cam``, ``snap_to_ground``, ``f_mm``, ``start``, ``end``, ``fps30``,
+        ``export_fps`` and ``smoothing``. The videos are always rendered and the frames not kept.
 
     Returns
     -------
-    dict[str, bytes]
-        File name to content for ``results.npz``, ``<name>_amass.npz``, ``<name>.bvh``,
-        ``<name>_incam.mp4`` (camera view), ``<name>_global.mp4`` (world view) and
-        ``<name>_global.glb`` (the world-frame mesh, animated, for a 3D viewer).
+    dict[str, Any]
+        ``files``: file name to content for ``results.npz``, ``<name>_amass.npz``,
+        ``<name>.bvh``, ``<name>_incam.mp4`` (camera view), ``<name>_global.mp4`` (world view)
+        and ``<name>_global.glb`` (the world-frame mesh, animated, for a 3D viewer).
+        ``stats``: ``gpu``, ``seconds`` (ExMR's run, from model loading to the rendered videos)
+        and ``peak_memory_gb`` (PyTorch's peak; RTMW runs in ONNX Runtime, outside of it).
     """
     logging.basicConfig(format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("exmr").setLevel(logging.INFO)
+    options = Options(**settings, render=True, keep_frames=False)
     with tempfile.TemporaryDirectory() as tmp:
         video = Path(tmp) / f"{name}{suffix}"
         video.write_bytes(video_bytes)
         out_dir = Path(tmp) / "out"
-        options = Options(
-            **MODES[mode],
-            static_cam=static_cam,
-            snap_to_ground=snap_to_ground,
-            f_mm=f_mm,
-            start=start,
-            end=end,
-        )
+        begin = time.perf_counter()
         results = run_video(video, out_dir, options)
+        seconds = time.perf_counter() - begin
         names = ["results.npz", f"{name}_amass.npz", f"{name}.bvh"]
         names += [f"{name}_incam.mp4", f"{name}_global.mp4"]
         files = {file: (out_dir / file).read_bytes() for file in names}
+    stats = {
+        "gpu": torch.cuda.get_device_name(),
+        "seconds": seconds,
+        "peak_memory_gb": torch.cuda.max_memory_allocated() / 2**30,
+    }
 
     # the world-frame mesh for the 3D viewer, at about GLB_FPS
     num_frames, fps = len(results["smplx_global"]["transl"]), results["fps"]
@@ -356,4 +428,4 @@ def predict(
     files[f"{name}_global.glb"] = animated_glb(
         verts.numpy(), smplx.faces.numpy(), count * fps / num_frames
     )
-    return files
+    return {"files": files, "stats": stats}

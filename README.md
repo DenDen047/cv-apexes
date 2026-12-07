@@ -6,9 +6,9 @@ Models are picked from papers by trying them on my own data, not by benchmark sc
 
 | Task | Model | What it does |
 |---|---|---|
-| Depth | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with an interactive 3D view |
-| Human motion | [ExMR](https://github.com/twehrbein/ExMR) | SMPL-X body, hand and foot motion from one video, with rendered videos, an animated 3D view and AMASS/BVH exports (needs SMPL-X and MANO) |
-| Garment | [TERZI](https://github.com/emirhanbilgic/TERZI) | Separate 3D garment mesh on an SMPL-X body from one photo, with a 3D view; the body is estimated with SAM 3D Body (needs SMPL-X) |
+| `image-to-depth` | [Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2) | Metric depth (meters) and focal length from one photo, with an interactive 3D view |
+| `video-to-human-motion` | [ExMR](https://github.com/twehrbein/ExMR) | SMPL-X body, hand and foot motion from one video, with rendered videos, an animated 3D view and AMASS/BVH exports (needs SMPL-X and MANO) |
+| `image-to-garment-mesh` | [TERZI](https://github.com/emirhanbilgic/TERZI) | Separate 3D garment mesh on an SMPL-X body from one photo, with a 3D view that shows the garment and the body together or apart. All four TERZI models; the garments come from an automatic SAM mask, a mask you paint, or the whole outfit; the body from PromptHMR, SAM 3D Body or your own file (needs SMPL-X, SMPL and the PromptHMR files) |
 
 ## Setup
 
@@ -24,7 +24,7 @@ cp config.example.toml config.toml   # personal settings, not committed
 
 `config.toml` holds the settings that differ per person, such as the output folder and the Modal environment. Only the template `config.example.toml` is tracked by git.
 
-Some models need files that require a (free) registration, such as SMPL-X and MANO. Point `[assets]` in `config.toml` at the folder that holds their zips (a mounted network share works) and upload them once to a private Modal volume:
+Some models need files that require a (free) registration, such as SMPL-X, SMPL and MANO, or that are shared only through the authors' Google Drive, such as PromptHMR's checkpoint. Point `[assets]` in `config.toml` at the folder that holds them (a mounted network share works; `config.example.toml` lists each file and where to get it) and upload them once to a private Modal volume:
 
 ```bash
 pixi run upload-assets
@@ -36,7 +36,7 @@ pixi run upload-assets
 pixi run ui
 ```
 
-Open http://127.0.0.1:7860, pick a task and a model, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom), and the `.glb` file is saved alongside.
+Open http://127.0.0.1:7860, pick a model from the list of tasks on the left, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom), and the `.glb` file is saved alongside.
 
 The first run of a model builds its Modal image and bakes the weights into it, which takes a few minutes. Later runs start in seconds.
 
@@ -45,7 +45,7 @@ The first run of a model builds its Modal image and bakes the weights into it, w
 Each model is a folder under `cv_apexes/models/` with two files:
 
 - `remote.py`: the Modal app. Only GPU work goes here; weights are downloaded while the image is built, not at run time.
-- `ui.py`: the Gradio controls and the local pre- and post-processing. It defines `TASK`, `NAME` and `build()`.
+- `ui.py`: the Gradio controls and the local pre- and post-processing. It defines `TASK`, `NAME`, `ACCENT` (the page's accent color, light and dark) and `build()`, which lays the page out with the helpers in `cv_apexes/theme.py`. It may also define `CSS` for styles of its own.
 
 Register the `ui` module in `cv_apexes/registry.py`.
 
