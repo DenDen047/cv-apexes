@@ -17,7 +17,7 @@ from PIL import Image, ImageOps
 from cv_apexes.config import load_config
 from cv_apexes.models.fdanyone import remote
 from cv_apexes.remote import run_remote
-from cv_apexes.theme import model_header, saved_html, section_label, stats_html
+from cv_apexes.theme import model_header, saved_files, saved_html, section_label, stats_html
 
 TASK = "video-to-multiview-video"
 NAME = "4DAnyone"
@@ -517,7 +517,7 @@ def build() -> None:
             section_label("Output", "all views")
             tiled = gr.Video(label="Views", height=420, interactive=False)
             summary = gr.HTML(padding=False)
-            files = gr.File(label="Saved files", file_count="multiple", visible=False)
+            files = saved_files()
     section_label("Orbit", "drag sideways to turn, up and down to change height")
     viewer = gr.HTML(
         value=None,

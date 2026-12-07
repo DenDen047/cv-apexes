@@ -13,7 +13,7 @@ import numpy as np
 from cv_apexes.config import load_config
 from cv_apexes.models.exmr import remote
 from cv_apexes.remote import run_remote
-from cv_apexes.theme import VIEWER_CLEAR, model_header, section_label, stats_html
+from cv_apexes.theme import VIEWER_CLEAR, model_header, saved_files, section_label, stats_html
 
 TASK = "video-to-human-motion"
 NAME = "ExMR"
@@ -306,9 +306,7 @@ def build() -> None:
                 incam = gr.Video(label="Camera view", height=300, min_width=200)
                 world = gr.Video(label="World view", height=300, min_width=200)
             summary = gr.HTML(padding=False)
-            files = gr.File(
-                label="results.npz, AMASS npz, BVH", file_count="multiple", visible=False
-            )
+            files = saved_files("Saved files: results.npz, AMASS npz, BVH")
     section_label("3D", "world view, drag to orbit")
     mesh = gr.Model3D(
         label="Motion",

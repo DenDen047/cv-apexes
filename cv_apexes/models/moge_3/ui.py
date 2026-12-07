@@ -11,13 +11,13 @@ import gradio as gr
 import numpy as np
 from PIL import Image, ImageOps
 
+from cv_apexes import view3d
 from cv_apexes.config import load_config
-from cv_apexes.depth_mesh import points_to_glb
 from cv_apexes.models.moge_3 import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import (
-    VIEWER_CLEAR,
     model_header,
+    saved_files,
     saved_html,
     section_label,
     stats_html,
@@ -30,7 +30,7 @@ PAPER = "https://arxiv.org/abs/2607.17967"
 CODE = "https://github.com/microsoft/MoGe"
 ACCENT = ("#8A4B1F", "#E3A877")  # burnt orange
 
-# The 3D view: the photo on the surface, or a gray surface lit by the predicted normals
+# The 3D view: the photo's colors, or gray lit by the predicted normals
 LOOKS = ("Photo", "Shaded")
 TIMING_COLORS = [
     "var(--border-color-primary)",
@@ -55,51 +55,38 @@ def new_out_dir() -> Path:
     raise gr.Error(f"Too many runs in one second under {root}.")
 
 
-def viewer_meshes(
+def viewer_scene(
     photo: Path, viewer: dict, threshold: float, out_dir: Path, name: str
-) -> tuple[dict[str, str], float]:
-    """Write the photo-textured and the shaded GLB of the subsampled point map.
+) -> view3d.Scene:
+    """Collect the subsampled point map of a run for the 3D view.
 
     Parameters
     ----------
     photo
-        The uploaded photo, for the texture.
+        The uploaded photo, for the colors.
     viewer
         ``remote.predict``'s ``viewer``.
     threshold
-        Upstream's edge threshold: corners of a triangle may differ in depth by this ratio per
-        pixel of the full map, so the subsampled mesh cuts about the same edges.
+        Upstream's edge threshold: corners of a surface triangle may differ in depth by this
+        ratio per pixel of the full map, so the subsampled surface cuts about the same edges.
     out_dir, name
-        Where to write ``NAME-view.glb`` and ``NAME-view-shaded.glb``.
-
-    Returns
-    -------
-    tuple[dict[str, str], float]
-        The GLB path of each of ``LOOKS``, and the camera distance for the viewer.
+        Where the GLBs go.
     """
     with Image.open(photo) as image:
         rgb = np.asarray(ImageOps.exif_transpose(image).convert("RGB"))
     step, height, width = viewer["step"], viewer["height"], viewer["width"]
     rows, cols = viewer["mask"].shape
     v, u = np.mgrid[0:rows, 0:cols].astype(np.float32) * step
-    ratio = (1 + threshold) ** step if math.isfinite(threshold) else math.inf
-    photo_glb, distance = points_to_glb(
-        rgb,
-        viewer["points"],
-        viewer["mask"],
-        out_dir / f"{name}-view.glb",
-        max_depth_ratio=ratio,
+    return view3d.Scene(
+        rgb=rgb,
+        points=viewer["points"],
+        valid=viewer["mask"],
         pixels=(u, v, width, height),
-    )
-    shaded_glb, _ = points_to_glb(
-        rgb,
-        viewer["points"],
-        viewer["mask"],
-        out_dir / f"{name}-view-shaded.glb",
-        max_depth_ratio=ratio,
+        out_dir=out_dir,
+        name=name,
+        max_depth_ratio=(1 + threshold) ** step if math.isfinite(threshold) else math.inf,
         normals=viewer["normal"],
     )
-    return {"Photo": str(photo_glb), "Shaded": str(shaded_glb)}, distance
 
 
 def run(
@@ -115,7 +102,6 @@ def run(
     save_glb: bool,
     save_ply: bool,
     per_step: bool,
-    look: str,
 ) -> tuple:
     """Estimate the geometry of one photo and save the results.
 
@@ -143,14 +129,12 @@ def run(
         Also save upstream's full-resolution mesh and point cloud.
     per_step
         Also save the depth after each refinement step.
-    look
-        One of ``LOOKS``, shown first in the 3D view.
 
     Returns
     -------
     tuple
-        Depth image, normal image, HTML summary, saved files, the steps gallery, the 3D view and
-        the GLB of each look.
+        Depth image, normal image, HTML summary, saved files, the steps gallery and the scene
+        for the 3D view.
     """
     if image_path is None:
         raise gr.Error("Upload a photo first.")
@@ -183,7 +167,7 @@ def run(
         (out_dir / file).parent.mkdir(parents=True, exist_ok=True)
         (out_dir / file).write_bytes(content)
     viewer = result["viewer"]
-    glbs, distance = viewer_meshes(path, viewer, settings["threshold"], out_dir, name)
+    scene = viewer_scene(path, viewer, settings["threshold"], out_dir, name)
     stats = result["stats"]
     record = {
         "input": path.name,
@@ -227,8 +211,7 @@ def run(
         summary,
         gr.File(downloads, visible=True),
         gr.Gallery(gallery, visible=bool(gallery)),
-        gr.Model3D(value=glbs[look], camera_position=(None, None, distance)),
-        {"glbs": glbs, "distance": distance},
+        scene,
     )
 
 
@@ -324,29 +307,14 @@ def build() -> None:
                 interactive=False,
             )
             summary = gr.HTML(padding=False)
-            files = gr.File(label="Saved files", file_count="multiple", visible=False)
+            files = saved_files()
     with gr.Row(elem_classes=["viewer-head"]):
-        section_label("3D", "drag to rotate, scroll to zoom")
+        view3d.head()
+        display = view3d.view_controls()
         look = gr.Radio(list(LOOKS), value="Photo", show_label=False, container=False)
-    mesh = gr.Model3D(
-        label="Mesh",
-        show_label=False,
-        height=600,
-        clear_color=VIEWER_CLEAR,
-        elem_classes=["viewer"],
-    )
-    meshes = gr.State()
-
-    def show_look(chosen: str, state: dict | None) -> gr.Model3D:
-        """Show the GLB of the chosen look, once a run has made them."""
-        if not state:
-            return gr.Model3D()
-        return gr.Model3D(
-            value=state["glbs"][chosen], camera_position=(None, None, state["distance"])
-        )
-
-    look.change(show_look, inputs=[look, meshes], outputs=mesh, show_progress="hidden")
-    button.click(
+    view = view3d.viewer()
+    scene = gr.State()
+    run_event = button.click(
         run,
         inputs=[
             image,
@@ -361,7 +329,7 @@ def build() -> None:
             save_glb,
             save_ply,
             per_step,
-            look,
         ],
-        outputs=[depth, normal, summary, files, steps, mesh, meshes],
+        outputs=[depth, normal, summary, files, steps, scene],
     )
+    view3d.wire(run_event, scene, display, view, look)

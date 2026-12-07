@@ -145,6 +145,12 @@ footer { display: none !important; }
 .app-bar .wordmark { font-family: "Libertinus Serif", "Hiragino Mincho ProN", Georgia, serif;
   font-size: 28px; font-weight: 700; letter-spacing: -0.01em; color: var(--body-text-color); }
 .app-bar .tagline { font-size: 13px; color: var(--body-text-color-subdued); }
+.app-foot { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-top: 56px;
+  padding: 16px 0 28px; border-top: 1px solid var(--body-text-color); font-size: 12px;
+  color: var(--body-text-color-subdued); }
+.app-foot .wordmark { font-family: "Libertinus Serif", "Hiragino Mincho ProN", Georgia, serif;
+  font-size: 16px; color: var(--body-text-color); }
+.app-foot a { margin-left: auto; color: var(--body-text-color-subdued); }
 
 /* Left-hand list of tasks and models; it switches the hidden tabs on the right */
 .shell { gap: 32px !important; flex-wrap: nowrap; }
@@ -213,6 +219,9 @@ a.chip:hover { border-color: var(--body-text-color); }
 .model .viewer [data-testid="block-label"] { color: #A8A6A0; }
 .model .block { box-shadow: none; }
 .model .run-button { min-height: 44px; }
+/* The row over a 3D view: its label, then the display switches and the point size */
+.model .viewer-head { align-items: end; gap: 16px; }
+.model .viewer-head > .html-container, .model .viewer-head > div:first-child { flex: 1 1 240px; }
 
 /* Results: numbers first */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0;
@@ -303,6 +312,12 @@ def model_header(task: str, name: str, lede: str, paper: str, code: str, license
         f"{escape(license)}</span></nav></header>",
         padding=False,
     )
+
+
+def saved_files(title: str = "Saved files") -> gr.File:
+    """Show a run's saved files in a closed accordion, so a long list keeps the 3D view close."""
+    with gr.Accordion(title, open=False, elem_classes=["saved-files"]):
+        return gr.File(show_label=False, file_count="multiple", interactive=False)
 
 
 def section_label(text: str, detail: str = "") -> None:

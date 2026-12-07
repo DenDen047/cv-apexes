@@ -4,6 +4,7 @@ from types import ModuleType
 
 import gradio as gr
 
+from cv_apexes import view3d
 from cv_apexes.config import load_config
 from cv_apexes.registry import MODELS
 from cv_apexes.theme import CSS, build_theme, model_css
@@ -55,6 +56,15 @@ def main() -> None:
                         model.NAME, id=slug(model), elem_classes=["model", f"model-{slug(model)}"]
                     ):
                         model.build()
+        # marks the end of the page, which is otherwise hard to tell from more content below
+        gr.HTML(
+            f'<div class="app-foot" role="contentinfo"><span class="wordmark">{TITLE}</span>'
+            f"<span>{len(MODELS)} models in {len(tasks)} tasks · each run is one Modal app, "
+            "torn down when it ends · results are saved under the output folder</span>"
+            '<a href="https://github.com/DenDen047/cv-apexes" target="_blank" '
+            'rel="noopener">Source</a></div>',
+            padding=False,
+        )
 
         def show(chosen: str) -> list:
             return [gr.Tabs(selected=chosen)] + [
@@ -69,8 +79,12 @@ def main() -> None:
                 queue=False,
             )
 
-    css = CSS + "\n".join(
-        model_css(slug(model), model.ACCENT) + getattr(model, "CSS", "") for model in MODELS
+    css = (
+        CSS
+        + view3d.CSS
+        + "\n".join(
+            model_css(slug(model), model.ACCENT) + getattr(model, "CSS", "") for model in MODELS
+        )
     )
     # the output folder is served too, for viewers that load saved results by URL (4DAnyone)
     demo.queue(default_concurrency_limit=1).launch(

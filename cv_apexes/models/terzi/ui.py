@@ -16,6 +16,7 @@ from cv_apexes.remote import run_remote
 from cv_apexes.theme import (
     VIEWER_CLEAR,
     model_header,
+    saved_files,
     saved_html,
     section_label,
     stats_html,
@@ -348,10 +349,8 @@ def build() -> None:
             overlay = gr.Image(
                 label="Garment mask used", height=320, interactive=False, visible=False
             )
-            files = gr.File(
-                file_count="multiple",
-                visible=False,  # shown with a result
-                label="garment.glb / garment.obj (camera frame, meters), body.npz",
+            files = saved_files(
+                "Saved files: garment.glb / garment.obj (camera frame, meters), body.npz"
             )
     scenes = gr.State()
 

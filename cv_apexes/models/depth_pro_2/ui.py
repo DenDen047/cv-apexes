@@ -12,13 +12,14 @@ import numpy as np
 from matplotlib import colormaps
 from PIL import Image, ImageOps
 
+from cv_apexes import view3d
 from cv_apexes.config import load_config
-from cv_apexes.depth_mesh import depth_to_glb
+from cv_apexes.depth_mesh import depth_points
 from cv_apexes.models.depth_pro_2 import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import (
-    VIEWER_CLEAR,
     model_header,
+    saved_files,
     saved_html,
     section_label,
     stats_html,
@@ -142,13 +143,14 @@ def run_image(
     f_px: float | None,
     precision: str,
     write_png16: bool,
-) -> tuple[np.ndarray, str, str, list[str], gr.Model3D]:
+) -> tuple[np.ndarray, str, str, list[str], view3d.Scene]:
     """Estimate depth for one photo and save the results.
 
     Returns
     -------
-    tuple[np.ndarray, str, str, list[str], gr.Model3D]
-        The colored depth, the color bar, the HTML summary, the saved files and the 3D view.
+    tuple[np.ndarray, str, str, list[str], view3d.Scene]
+        The colored depth, the color bar, the HTML summary, the saved files and the scene for the
+        3D view.
     """
     if image_path is None:
         raise gr.Error("Upload a photo first.")
@@ -180,10 +182,8 @@ def run_image(
         rgb = np.asarray(ImageOps.exif_transpose(photo).convert("RGB"))
     if rgb.shape[:2] != depth.shape:
         rgb = np.asarray(Image.fromarray(rgb).resize(depth.shape[::-1]))
-    glb_path, view_distance = depth_to_glb(
-        rgb, depth, result["focallength_px"], out_dir / f"{name}-mesh.glb"
-    )
-    files.append(glb_path)
+    points, valid, pixels = depth_points(depth, result["focallength_px"])
+    scene = view3d.Scene(rgb, points, valid, pixels, out_dir, name)
 
     near, far = np.percentile(depth[np.isfinite(depth)], [1, 99])
     record = {
@@ -218,8 +218,7 @@ def run_image(
     )
     summary += timing + saved_html(out_dir)
     scale_bar = scale_html(f"{near:.2f} m", f"{far:.2f} m")
-    mesh = gr.Model3D(value=str(glb_path), camera_position=(None, None, view_distance))
-    return colored, scale_bar, summary, [str(file) for file in files], mesh
+    return colored, scale_bar, summary, [str(file) for file in files], scene
 
 
 def receive_video(
@@ -390,7 +389,7 @@ def run(
     window: float | None,
     overlap: float | None,
     progress: gr.Progress = gr.Progress(),  # noqa: B008 - Gradio injects the tracker this way
-) -> tuple[np.ndarray | None, str | None, str, str, gr.File, gr.Model3D | None]:
+) -> tuple[np.ndarray | None, str | None, str, str, gr.File, view3d.Scene | None]:
     """Run the image or the video path, by the chosen input type.
 
     Parameters
@@ -415,8 +414,8 @@ def run(
     Returns
     -------
     tuple
-        Depth image, depth video, color bar, HTML summary, saved files and 3D view; the ones of
-        the other input type are empty.
+        Depth image, depth video, color bar, HTML summary, saved files and the scene for the 3D
+        view; the ones of the other input type are empty.
     """
     f_px = f_px or None  # Gradio sends 0 or None for an empty number box
     if input_type == "Video":
@@ -432,10 +431,10 @@ def run(
             progress,
         )
         return None, video, scale_bar, summary, gr.File(files, visible=True), None
-    colored, scale_bar, summary, files, mesh = run_image(
+    colored, scale_bar, summary, files, scene = run_image(
         image_path, model_name, f_px, precision, write_png16
     )
-    return colored, None, scale_bar, summary, gr.File(files, visible=True), mesh
+    return colored, None, scale_bar, summary, gr.File(files, visible=True), scene
 
 
 def build() -> None:
@@ -511,16 +510,13 @@ def build() -> None:
             depth_video = gr.Video(label="Depth", height=320, interactive=False, visible=False)
             scale = gr.HTML(scale_html(), padding=False)
             summary = gr.HTML(padding=False)
-            files = gr.File(label="Saved files", file_count="multiple", visible=False)
+            files = saved_files()
     with gr.Column() as view_3d:
-        section_label("3D", "drag to rotate, scroll to zoom")
-        mesh = gr.Model3D(
-            label="Mesh",
-            show_label=False,
-            height=600,
-            clear_color=VIEWER_CLEAR,
-            elem_classes=["viewer"],
-        )
+        with gr.Row(elem_classes=["viewer-head"]):
+            view3d.head()
+            display = view3d.view_controls()
+        view = view3d.viewer()
+    scene = gr.State()
 
     def show_input(kind: str, video_mode: str) -> tuple:
         """Show the inputs, options and outputs of the chosen input type."""
@@ -546,7 +542,7 @@ def build() -> None:
         inputs=mode,
         outputs=overlap,
     )
-    button.click(
+    run_event = button.click(
         run,
         inputs=[
             input_type,
@@ -560,5 +556,6 @@ def build() -> None:
             window,
             overlap,
         ],
-        outputs=[depth, depth_video, scale, summary, files, mesh],
+        outputs=[depth, depth_video, scale, summary, files, scene],
     )
+    view3d.wire(run_event, scene, display, view)
