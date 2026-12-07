@@ -19,3 +19,9 @@ dir = "~/Downloads"
 smplx_zip = "models_smplx_v1_1.zip"
 # MANO "Models & Code" from https://mano.is.tue.mpg.de
 mano_zip = "mano_v1_2.zip"
+# SMPL "Python" v1.1.0 from https://smpl.is.tue.mpg.de (PromptHMR, the body for TERZI)
+smpl_zip = "SMPL_python_v.1.1.0.zip"
+# PromptHMR files, laid out like the repo's data/ folder: pretrain/phmr/{checkpoint.ckpt,config.yaml}
+# and body_models/ from the Google Drive folders in its scripts/fetch_data.sh and fetch_smplx.sh
+# (https://github.com/yufu-wang/PromptHMR; non-commercial license)
+prompthmr_dir = "PromptHMR"

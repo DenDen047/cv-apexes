@@ -24,12 +24,14 @@ class ModalSettings(BaseModel):
 class Assets(BaseModel):
     """Model files that need registration and cannot be redistributed.
 
-    Relative zip paths start at ``dir``, which can be a mounted network share.
+    Relative paths start at ``dir``, which can be a mounted network share.
     """
 
     dir: Path = Path(".")
     smplx_zip: Path | None = None
     mano_zip: Path | None = None
+    smpl_zip: Path | None = None
+    prompthmr_dir: Path | None = None
 
 
 class Config(BaseModel):
@@ -55,8 +57,8 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
     assets.dir = assets.dir.expanduser()
     if not assets.dir.is_absolute():
         assets.dir = REPO_ROOT / assets.dir
-    if assets.smplx_zip is not None:
-        assets.smplx_zip = assets.dir / assets.smplx_zip.expanduser()
-    if assets.mano_zip is not None:
-        assets.mano_zip = assets.dir / assets.mano_zip.expanduser()
+    for field in ("smplx_zip", "mano_zip", "smpl_zip", "prompthmr_dir"):
+        value = getattr(assets, field)
+        if value is not None:
+            setattr(assets, field, assets.dir / value.expanduser())
     return config
