@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import modal
 
 from cv_apexes.assets import MOUNT_PATH, SMPLX_ZIP, volume
+from cv_apexes.models.depth_pro_2 import remote as depth_pro_2_remote
 
 REPO = "https://github.com/ant-research/4DAnyone"
 # The trial ran 87ebcf3; this later commit adds 4DGS reconstruction and leaves inference unchanged
@@ -150,3 +151,100 @@ def generate(
             if path.is_file() and not relative.parts[0].startswith("."):
                 yield {"kind": "file", "name": str(relative), "data": path.read_bytes()}
     yield {"kind": "done", "seconds": seconds, "gpu": gpu}
+
+
+# Camera preview: metric depth of one frame from Depth Pro 2 and the person's mask from BiRefNet,
+# the foreground model upstream uses, at upstream's pinned revision. The image is Depth Pro 2's,
+# with its weights already baked in, plus BiRefNet.
+PREVIEW_DEPTH_MODEL = "depthpro2-l"
+BIREFNET_REPO = "ZhengPeng7/BiRefNet"
+BIREFNET_REVISION = "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4"
+BIREFNET_FILES = ["BiRefNet_config.py", "birefnet.py", "config.json", "model.safetensors"]
+BIREFNET_DIR = "/weights/birefnet"
+BIREFNET_SIZE = (1024, 1024)
+
+
+def _download_birefnet() -> None:
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(
+        BIREFNET_REPO,
+        revision=BIREFNET_REVISION,
+        allow_patterns=BIREFNET_FILES,
+        local_dir=BIREFNET_DIR,
+    )
+
+
+preview_image = depth_pro_2_remote.image.pip_install(
+    "transformers>=5.17,<5.18",
+    "kornia>=0.7,<1",
+    "einops>=0.8,<1",
+    "huggingface_hub",
+    "pydantic==2.14.4",
+).run_function(_download_birefnet)
+
+preview_app = modal.App("cv-apexes-4danyone-preview", image=preview_image)
+
+
+@preview_app.function(gpu=["L4", "A10"], timeout=600)
+def estimate(image_bytes: bytes) -> dict:
+    """Estimate metric depth and the person's mask for one frame.
+
+    Parameters
+    ----------
+    image_bytes
+        The frame as a PNG.
+
+    Returns
+    -------
+    dict
+        ``depth`` (meters, float32 ``(H, W)``), ``focallength_px``, ``mask`` (uint8 ``(H, W)``,
+        255 on the person), ``seconds`` and ``gpu``.
+    """
+    import tempfile
+    import time
+
+    import numpy as np
+    import torch
+    from depth_pro_2 import create_model_and_transforms, load_rgb
+    from PIL import Image
+    from torchvision import transforms
+    from torchvision.transforms.functional import to_pil_image
+    from transformers import AutoModelForImageSegmentation
+
+    begin = time.perf_counter()
+    with tempfile.NamedTemporaryFile(suffix=".png") as file:
+        file.write(image_bytes)
+        file.flush()
+        rgb, _ = load_rgb(file.name)
+    model, transform = create_model_and_transforms(PREVIEW_DEPTH_MODEL, precision=torch.bfloat16)
+    with torch.inference_mode():
+        prediction = model.infer(transform(rgb))
+    depth = prediction["depth"].float().cpu().numpy()
+    focal = float(prediction["focallength_px"])
+    del model
+
+    # as upstream's iter_foreground_masks
+    segmenter = AutoModelForImageSegmentation.from_pretrained(
+        BIREFNET_DIR, local_files_only=True, trust_remote_code=True
+    )
+    segmenter = segmenter.eval().half().to("cuda")
+    image = Image.fromarray(np.asarray(rgb, dtype=np.uint8), mode="RGB")
+    normalize = transforms.Compose(
+        [
+            transforms.Resize(BIREFNET_SIZE),
+            transforms.ToTensor(),
+            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+        ]
+    )
+    inputs = normalize(image).unsqueeze(0).to(device="cuda", dtype=torch.float16)
+    with torch.inference_mode():
+        prediction = segmenter(inputs)[-1].sigmoid().cpu()[0]
+    mask = np.asarray(to_pil_image(prediction).resize(image.size).convert("L"), dtype=np.uint8)
+    return {
+        "depth": depth,
+        "focallength_px": focal,
+        "mask": mask,
+        "seconds": time.perf_counter() - begin,
+        "gpu": torch.cuda.get_device_name(),
+    }

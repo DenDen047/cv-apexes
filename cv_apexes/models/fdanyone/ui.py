@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from cv_apexes.config import load_config
-from cv_apexes.models.fdanyone import remote
+from cv_apexes.models.fdanyone import preview, remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import model_header, saved_files, saved_html, section_label, stats_html
 
@@ -132,7 +132,9 @@ element.addEventListener('pointermove', (e) => {
 element.addEventListener('pointerup', () => { state.drag = null; });
 element.addEventListener('pointercancel', () => { state.drag = null; });
 """
-CSS = """
+CSS = (
+    preview.CSS
+    + """
 .orbit { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .orbit.empty { padding: 48px 0; color: var(--body-text-color-subdued); }
 .orbit .stage { position: relative; height: 640px; aspect-ratio: 704 / 1280; cursor: grab;
@@ -148,6 +150,7 @@ CSS = """
 .orbit .controls .play { padding: 4px 14px; border: 1px solid var(--border-color-primary);
   border-radius: 4px; background: var(--background-fill-secondary); color: var(--body-text-color); }
 """
+)
 
 
 def new_out_dir() -> Path:
@@ -209,6 +212,65 @@ def plan_hint(views_per_layer: float | None, pitches: str) -> str:
         return f"⚠ {total} views in all: the total must be a multiple of {remote.VIEWS_PER_GROUP}."
     minutes = total * SECONDS_PER_VIEW / 60
     return f"{total} views in all. Roughly {minutes:.0f} min on an A100 (the trial's speed)."
+
+
+def camera_settings(
+    views_per_layer: float | None, pitches: str, start_yaw: float | None, yaw_span: float | None
+) -> tuple[int, list[int], int, int]:
+    """Check the camera settings as ``run`` does, except the multiple of six for the total."""
+    views = int(views_per_layer or 0)
+    if views <= 0:
+        raise gr.Error("Views per height must be at least 1.")
+    span = int(yaw_span or 360)  # 0 or empty: a full ring
+    if not 1 <= span <= 360:
+        raise gr.Error("Yaw span must be from 1 to 360 degrees.")
+    return views, parse_pitches(pitches), int(start_yaw or 0), span
+
+
+def make_preview(
+    input_type: str,
+    video_path: str | None,
+    photo_path: str | None,
+    start_time: float | None,
+    views_per_layer: float | None,
+    pitches: str,
+    start_yaw: float | None,
+    yaw_span: float | None,
+    progress: gr.Progress = gr.Progress(),  # noqa: B008 - Gradio injects the tracker this way
+) -> tuple[preview.Preview, dict, str]:
+    """Show the first frame in 3D with the cameras of the current settings.
+
+    Returns
+    -------
+    tuple[preview.Preview, dict, str]
+        The placed frame (for later settings), the viewer's value and what it assumed.
+    """
+    settings = camera_settings(views_per_layer, pitches, start_yaw, yaw_span)
+    frame = preview.grab_frame(input_type, video_path, photo_path, start_time)
+    root = load_config().paths.output_dir / "4danyone" / "previews"
+    out_dir = root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    out_dir.mkdir(parents=True)
+    progress(None, desc="Depth and mask of the first frame on Modal")
+    placed = preview.estimate(frame, out_dir)
+    notes = " ".join(placed.notes)
+    return placed, preview.rig_value(placed, *settings), notes
+
+
+def update_preview(
+    placed: preview.Preview | None,
+    views_per_layer: float | None,
+    pitches: str,
+    start_yaw: float | None,
+    yaw_span: float | None,
+) -> dict:
+    """Redraw the preview's cameras for new settings; keep them while the settings are invalid."""
+    if placed is None:
+        return gr.skip()
+    try:
+        settings = camera_settings(views_per_layer, pitches, start_yaw, yaw_span)
+    except gr.Error:
+        return gr.skip()
+    return preview.rig_value(placed, *settings)
 
 
 def mosaic(videos: list[Path], layers: int, path: Path) -> Path:
@@ -455,35 +517,7 @@ def build() -> None:
                 "one view cannot show, such as the back. Each is cropped to the middle 9:16.",
                 elem_classes=["hint"],
             )
-            views_per_layer = gr.Number(
-                value=remote.DEFAULT_VIEWS_PER_LAYER,
-                minimum=1,
-                precision=0,
-                label="Views per height",
-                info="Evenly spread over the yaw span. 6 is a quick first test.",
-            )
-            pitches = gr.Textbox(
-                value=remote.DEFAULT_PITCHES.strip("[]"),
-                label="Camera heights (pitch, degrees)",
-                info="One ring per value, from -15 to 45, such as 15 or -10, 15, 35.",
-            )
-            plan = gr.Markdown(
-                plan_hint(remote.DEFAULT_VIEWS_PER_LAYER, remote.DEFAULT_PITCHES),
-                elem_classes=["hint"],
-            )
             with gr.Accordion("More options", open=False):
-                with gr.Row():
-                    start_yaw = gr.Number(
-                        value=0, precision=0, label="Start yaw (°)", info="0 faces the person"
-                    )
-                    yaw_span = gr.Number(
-                        value=360,
-                        minimum=1,
-                        maximum=360,
-                        precision=0,
-                        label="Yaw span (°)",
-                        info="360: a full ring",
-                    )
                 enable_turbo = gr.Checkbox(
                     value=True,
                     label="Turbo (4 steps)",
@@ -514,8 +548,53 @@ def build() -> None:
                 seed = gr.Number(value=remote.DEFAULT_SEED, precision=0, label="Seed")
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
-            section_label("Output", "all views")
+            section_label("Cameras", "the first frame in 3D with the cameras of the run")
+            preview_view = preview.viewer()
+            with gr.Row():
+                views_per_layer = gr.Number(
+                    value=remote.DEFAULT_VIEWS_PER_LAYER,
+                    minimum=1,
+                    precision=0,
+                    label="Views per height",
+                    info="Evenly spread over the yaw span. 6 is a quick first test.",
+                )
+                pitches = gr.Textbox(
+                    value=remote.DEFAULT_PITCHES.strip("[]"),
+                    label="Camera heights (pitch, degrees)",
+                    info="One ring per value, from -15 to 45, such as 15 or -10, 15, 35.",
+                )
+            with gr.Row():
+                start_yaw = gr.Slider(
+                    minimum=-180,
+                    maximum=180,
+                    value=0,
+                    step=1,
+                    label="Start yaw (°)",
+                    info="Where the first camera is: 0 faces the person, 90 is on their right.",
+                )
+                yaw_span = gr.Slider(
+                    minimum=1,
+                    maximum=360,
+                    value=360,
+                    step=1,
+                    label="Yaw span (°)",
+                    info="The arc the cameras spread over; 360 is a full ring.",
+                )
+            plan = gr.Markdown(
+                plan_hint(remote.DEFAULT_VIEWS_PER_LAYER, remote.DEFAULT_PITCHES),
+                elem_classes=["hint"],
+            )
+            preview_button = gr.Button("Preview cameras", variant="secondary")
+            preview_note = gr.Markdown(
+                "Depth Pro 2 and BiRefNet on the first frame (about a minute on Modal), then the "
+                "cameras move with the settings, without Modal.",
+                elem_classes=["hint"],
+            )
+    section_label("Output", "all views")
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=6, min_width=280):
             tiled = gr.Video(label="Views", height=420, interactive=False)
+        with gr.Column(scale=4, min_width=280):
             summary = gr.HTML(padding=False)
             files = saved_files()
     section_label("Orbit", "drag sideways to turn, up and down to change height")
@@ -534,6 +613,35 @@ def build() -> None:
     for control in (views_per_layer, pitches):
         control.change(
             plan_hint, inputs=[views_per_layer, pitches], outputs=plan, show_progress="hidden"
+        )
+    placed = gr.State(None)
+    camera_inputs = [views_per_layer, pitches, start_yaw, yaw_span]
+    previewing = preview_button.click(
+        make_preview,
+        inputs=[input_type, video, photo, start_time, *camera_inputs],
+        outputs=[placed, preview_view, preview_note],
+    )
+    # settings moved while Modal was busy
+    previewing.success(
+        update_preview,
+        inputs=[placed, *camera_inputs],
+        outputs=preview_view,
+        show_progress="hidden",
+    )
+    for control in camera_inputs:
+        control.change(
+            update_preview,
+            inputs=[placed, *camera_inputs],
+            outputs=preview_view,
+            show_progress="hidden",
+        )
+    # a new input or start makes the preview stale, and one still on Modal is dropped
+    for control in (input_type, video, photo, start_time):
+        control.change(
+            lambda: (None, None),
+            outputs=[placed, preview_view],
+            cancels=[previewing],
+            show_progress="hidden",
         )
     button.click(
         run,
