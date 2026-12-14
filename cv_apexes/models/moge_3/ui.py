@@ -4,15 +4,13 @@ import json
 import math
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 
 import gradio as gr
 import numpy as np
 from PIL import Image, ImageOps
 
-from cv_apexes import view3d
-from cv_apexes.config import load_config
+from cv_apexes import runs, view3d
 from cv_apexes.models.moge_3 import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import (
@@ -29,6 +27,7 @@ NAME = "MoGe-3"
 PAPER = "https://arxiv.org/abs/2607.17967"
 CODE = "https://github.com/microsoft/MoGe"
 ACCENT = ("#8A4B1F", "#E3A877")  # burnt orange
+OUTPUT_FOLDER = "moge_3"
 
 # The 3D view: the photo's colors, or gray lit by the predicted normals
 LOOKS = ("Photo", "Shaded")
@@ -40,21 +39,6 @@ TIMING_COLORS = [
 ]
 
 
-def new_out_dir() -> Path:
-    """Make a fresh, timestamped folder under the configured output folder."""
-    root = load_config().paths.output_dir / "moge_3"
-    root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    for attempt in range(1, 1000):
-        out_dir = root / (stamp if attempt == 1 else f"{stamp}-{attempt}")
-        try:
-            out_dir.mkdir()
-        except FileExistsError:
-            continue
-        return out_dir
-    raise gr.Error(f"Too many runs in one second under {root}.")
-
-
 def viewer_scene(
     photo: Path, viewer: dict, threshold: float, out_dir: Path, name: str
 ) -> view3d.Scene:
@@ -63,9 +47,9 @@ def viewer_scene(
     Parameters
     ----------
     photo
-        The uploaded photo, for the colors.
+        The photo, for the colors.
     viewer
-        ``remote.predict``'s ``viewer``.
+        ``remote.predict``'s ``viewer``, as saved in ``viewer.npz``.
     threshold
         Upstream's edge threshold: corners of a surface triangle may differ in depth by this
         ratio per pixel of the full map, so the subsampled surface cuts about the same edges.
@@ -74,7 +58,7 @@ def viewer_scene(
     """
     with Image.open(photo) as image:
         rgb = np.asarray(ImageOps.exif_transpose(image).convert("RGB"))
-    step, height, width = viewer["step"], viewer["height"], viewer["width"]
+    step, height, width = int(viewer["step"]), int(viewer["height"]), int(viewer["width"])
     rows, cols = viewer["mask"].shape
     v, u = np.mgrid[0:rows, 0:cols].astype(np.float32) * step
     return view3d.Scene(
@@ -133,8 +117,7 @@ def run(
     Returns
     -------
     tuple
-        Depth image, normal image, HTML summary, saved files, the steps gallery and the scene
-        for the 3D view.
+        As ``show``.
     """
     if image_path is None:
         raise gr.Error("Upload a photo first.")
@@ -154,7 +137,6 @@ def run(
     if settings["fov_x"] is not None and not 0 < settings["fov_x"] < 180:
         raise gr.Error("Field of view must be between 0 and 180 degrees.")
     path = Path(image_path)
-    name = re.sub(r"[^\w.-]+", "_", path.stem).strip("._") or "input"
     begin = time.perf_counter()
     result = run_remote(
         remote.app,
@@ -162,12 +144,14 @@ def run(
     )
     wall = time.perf_counter() - begin
 
-    out_dir = new_out_dir()
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     for file, content in result["files"].items():
         (out_dir / file).parent.mkdir(parents=True, exist_ok=True)
         (out_dir / file).write_bytes(content)
+    # the photo and the subsampled point map, for the 3D view of a loaded run
+    (out_dir / f"input{path.suffix.lower()}").write_bytes(path.read_bytes())
     viewer = result["viewer"]
-    scene = viewer_scene(path, viewer, settings["threshold"], out_dir, name)
+    np.savez_compressed(out_dir / "viewer.npz", **viewer)
     stats = result["stats"]
     record = {
         "input": path.name,
@@ -179,15 +163,38 @@ def run(
         "wall_s": wall,
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir)
 
-    times = stats["timings"]
+
+def show(out_dir: Path) -> tuple:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple
+        Depth image, normal image, HTML summary, saved files, the steps gallery and the scene
+        for the 3D view (``None`` for runs saved before ``viewer.npz`` was kept).
+    """
+    record = runs.read_record(out_dir)
+    name = re.sub(r"[^\w.-]+", "_", Path(record["input"]).stem).strip("._") or "input"
+    photo = next(out_dir.glob("input.*"), None)
+    scene = None
+    if photo is not None and (out_dir / "viewer.npz").exists():
+        with np.load(out_dir / "viewer.npz") as saved:
+            viewer = dict(saved)
+        threshold = record["options"]["threshold"] or math.inf
+        scene = viewer_scene(photo, viewer, threshold, out_dir, name)
+
+    times = record["timings_s"]
+    wall = record["wall_s"]
+    given = record["options"]["fov_x"] is not None
     summary = stats_html(
         [
-            ("Field of view", f"{stats['fov_x']:.1f}", "°", f"vertical {stats['fov_y']:.1f}°"),
-            ("Focal length", f"{stats['focal_px']:.0f}", "px", "given" if fov_x else "estimated"),
-            ("Near", f"{stats['depth_p1']:.2f}", "m", "1st percentile"),
-            ("Far", f"{stats['depth_p99']:.2f}", "m", "99th percentile"),
-            ("GPU memory", f"{stats['peak_memory_gb']:.1f}", "GB", f"peak on {stats['gpu']}"),
+            ("Field of view", f"{record['fov_x']:.1f}", "°", f"vertical {record['fov_y']:.1f}°"),
+            ("Focal length", f"{record['focal_px']:.0f}", "px", "given" if given else "estimated"),
+            ("Near", f"{record['depth_p1']:.2f}", "m", "1st percentile"),
+            ("Far", f"{record['depth_p99']:.2f}", "m", "99th percentile"),
+            ("GPU memory", f"{record['peak_memory_gb']:.1f}", "GB", f"peak on {record['gpu']}"),
         ],
     )
     summary += timing_html(
@@ -204,7 +211,12 @@ def run(
         (str(p), "initial" if p.stem.endswith("_0") else f"step {p.stem.split('_')[-1]}")
         for p in steps
     ]
-    downloads = [str(p) for p in sorted(out_dir.iterdir()) if p.is_file()]
+    # upstream's files and the 3D view's, not the copies kept for loading the run
+    downloads = [
+        str(p)
+        for p in sorted(out_dir.iterdir())
+        if p.is_file() and not p.name.startswith(("input.", "viewer."))
+    ]
     return (
         str(out_dir / "depth_vis.png"),
         str(out_dir / "normal.png"),
@@ -296,6 +308,7 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             with gr.Row():
                 depth = gr.Image(label="Depth", height=300, interactive=False, min_width=200)
                 normal = gr.Image(label="Normals", height=300, interactive=False, min_width=200)
@@ -333,3 +346,7 @@ def build() -> None:
         outputs=[depth, normal, summary, files, steps, scene],
     )
     view3d.wire(run_event, scene, display, view, look)
+    loaded = runs.wire(
+        saved_runs, OUTPUT_FOLDER, show, [depth, normal, summary, files, steps, scene], run_event
+    )
+    view3d.wire(loaded, scene, display, view, look)

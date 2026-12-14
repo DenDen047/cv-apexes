@@ -4,7 +4,6 @@ import json
 import re
 import time
 from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 
 import gradio as gr
@@ -12,8 +11,7 @@ import numpy as np
 from matplotlib import colormaps
 from PIL import Image, ImageOps
 
-from cv_apexes import view3d
-from cv_apexes.config import load_config
+from cv_apexes import runs, view3d
 from cv_apexes.depth_mesh import depth_points
 from cv_apexes.models.depth_pro_2 import remote
 from cv_apexes.remote import run_remote
@@ -31,6 +29,7 @@ NAME = "Depth Pro 2"
 PAPER = "https://arxiv.org/abs/2611.26603"
 CODE = "https://github.com/apple-aiml-research/ml-depth-pro-2"
 ACCENT = ("#2D4F8E", "#8FB0EA")  # deep blue, the far end of the depth colors
+OUTPUT_FOLDER = "depth_pro_2"
 
 INPUT_TYPES = ("Image", "Video")
 # Room above the nearest point that fixes the 16-bit PNG's scale, as upstream's COLOR_HEADROOM
@@ -102,29 +101,11 @@ def file_stem(path: Path) -> str:
     return re.sub(r"[^\w.-]+", "_", path.stem).strip("._") or "input"
 
 
-def new_out_dir() -> Path:
-    """Make a fresh, timestamped folder under the configured output folder.
-
-    Two runs in the same second get ``-2``, ``-3`` and so on, so they never share a folder.
-    """
-    root = load_config().paths.output_dir / "depth_pro_2"
-    root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    for attempt in range(1, 1000):
-        out_dir = root / (stamp if attempt == 1 else f"{stamp}-{attempt}")
-        try:
-            out_dir.mkdir()
-        except FileExistsError:
-            continue
-        return out_dir
-    raise gr.Error(f"Too many runs in one second under {root}.")
-
-
-def run_details(result: dict, wall: float) -> tuple[list[tuple[str, str, str, str]], str]:
+def run_details(record: dict) -> tuple[list[tuple[str, str, str, str]], str]:
     """Stats cells for the GPU and the timing bar, shared by images and videos."""
-    times = result["timings"]
+    times, wall = record["timings_s"], record["wall_s"]
     cells = [
-        ("GPU memory", f"{result['peak_memory_gb']:.1f}", "GB", f"peak on {result['gpu']}"),
+        ("GPU memory", f"{record['peak_memory_gb']:.1f}", "GB", f"peak on {record['gpu']}"),
     ]
     timing = timing_html(
         [
@@ -143,15 +124,8 @@ def run_image(
     f_px: float | None,
     precision: str,
     write_png16: bool,
-) -> tuple[np.ndarray, str, str, list[str], view3d.Scene]:
-    """Estimate depth for one photo and save the results.
-
-    Returns
-    -------
-    tuple[np.ndarray, str, str, list[str], view3d.Scene]
-        The colored depth, the color bar, the HTML summary, the saved files and the scene for the
-        3D view.
-    """
+) -> Path:
+    """Estimate depth for one photo and save the results; return the run's folder."""
     if image_path is None:
         raise gr.Error("Upload a photo first.")
     path = Path(image_path)
@@ -163,27 +137,19 @@ def run_image(
     )
     wall = time.perf_counter() - start
     depth = result["depth"]
-    colored = colorize(depth)
 
-    out_dir = new_out_dir()
-    png_path = out_dir / f"{name}-depth.png"
-    Image.fromarray(colored).save(png_path)
-    npz_path = out_dir / f"{name}-depth.npz"
-    np.savez_compressed(npz_path, depth=depth, focallength_px=result["focallength_px"])
-    files = [npz_path, png_path]
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
+    # the photo too, for the colors of the 3D view of a loaded run
+    (out_dir / f"input{path.suffix.lower()}").write_bytes(path.read_bytes())
+    Image.fromarray(colorize(depth)).save(out_dir / f"{name}-depth.png")
+    np.savez_compressed(
+        out_dir / f"{name}-depth.npz", depth=depth, focallength_px=result["focallength_px"]
+    )
     k = None
     if write_png16:
         scale = png16_scale(depth)
         save_png16(depth, scale, out_dir / f"{name}-depth16.png")
-        files.append(out_dir / f"{name}-depth16.png")
         k = 65535 / scale
-
-    with Image.open(path) as photo:
-        rgb = np.asarray(ImageOps.exif_transpose(photo).convert("RGB"))
-    if rgb.shape[:2] != depth.shape:
-        rgb = np.asarray(Image.fromarray(rgb).resize(depth.shape[::-1]))
-    points, valid, pixels = depth_points(depth, result["focallength_px"])
-    scene = view3d.Scene(rgb, points, valid, pixels, out_dir, name)
 
     near, far = np.percentile(depth[np.isfinite(depth)], [1, 99])
     record = {
@@ -205,20 +171,58 @@ def run_image(
         "wall_s": wall,
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
-    files.append(out_dir / "run.json")
+    return out_dir
 
-    details, timing = run_details(result, wall)
+
+def image_scene(out_dir: Path, name: str, depth: np.ndarray, focal: float) -> view3d.Scene:
+    """Collect the 3D view's points of a saved photo run, in the photo's colors.
+
+    Runs saved before the photo was kept take the colors of the depth image instead.
+    """
+    photo = next(out_dir.glob("input.*"), None) or out_dir / f"{name}-depth.png"
+    with Image.open(photo) as image:
+        rgb = np.asarray(ImageOps.exif_transpose(image).convert("RGB"))
+    if rgb.shape[:2] != depth.shape:
+        rgb = np.asarray(Image.fromarray(rgb).resize(depth.shape[::-1]))
+    points, valid, pixels = depth_points(depth, focal)
+    return view3d.Scene(rgb, points, valid, pixels, out_dir, name)
+
+
+def show_image(out_dir: Path, record: dict) -> tuple[str, str, str, list[str], view3d.Scene]:
+    """Build what the page shows for a saved photo run.
+
+    Returns
+    -------
+    tuple[str, str, str, list[str], view3d.Scene]
+        The colored depth, the color bar, the HTML summary, the saved files and the scene for the
+        3D view.
+    """
+    name = file_stem(Path(record["input"]))
+    with np.load(out_dir / f"{name}-depth.npz") as saved:
+        depth, focal = saved["depth"], float(saved["focallength_px"])
+    scene = image_scene(out_dir, name, depth, focal)
+    near, far = record["depth_m_p1"], record["depth_m_p99"]
+    details, timing = run_details(record)
     summary = stats_html(
         [
-            ("Focal length", f"{result['focallength_px']:.1f}", "px", result["focal_source"]),
+            ("Focal length", f"{focal:.1f}", "px", record["focal_source"]),
             ("Near", f"{near:.2f}", "m", "1st percentile"),
             ("Far", f"{far:.2f}", "m", "99th percentile"),
             *details,
         ],
     )
     summary += timing + saved_html(out_dir)
+    files = [out_dir / f"{name}-depth.npz", out_dir / f"{name}-depth.png"]
+    files += [p for p in [out_dir / f"{name}-depth16.png"] if p.exists()]
+    files.append(out_dir / "run.json")
     scale_bar = scale_html(f"{near:.2f} m", f"{far:.2f} m")
-    return colored, scale_bar, summary, [str(file) for file in files], scene
+    return (
+        str(out_dir / f"{name}-depth.png"),
+        scale_bar,
+        summary,
+        [str(file) for file in files],
+        scene,
+    )
 
 
 def receive_video(
@@ -292,14 +296,8 @@ def run_video(
     window: int,
     overlap: int,
     progress: gr.Progress,
-) -> tuple[str, str, str, list[str]]:
-    """Estimate depth for every frame of a video and save the results.
-
-    Returns
-    -------
-    tuple[str, str, str, list[str]]
-        The colored depth video, the color bar, the HTML summary and the saved files.
-    """
+) -> Path:
+    """Estimate depth for every frame of a video and save the results; return the run's folder."""
     if video_path is None:
         raise gr.Error("Upload a video first.")
     if window < 1:
@@ -308,7 +306,7 @@ def run_video(
         raise gr.Error(f"Overlap must be from 0 to window - 1 = {window - 1}.")
     path = Path(video_path)
     name = file_stem(path)
-    out_dir = new_out_dir()
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     start = time.perf_counter()
     info, done, sample = run_remote(
         remote.app,
@@ -330,11 +328,8 @@ def run_video(
         ),
     )
     wall = time.perf_counter() - start
-    video_path_out = out_dir / f"{name}-depth.mp4"
     near, far = np.percentile(sample, [1, 99]) if sample.size else (np.nan, np.nan)
     scale = info["scale"]
-    frames, fps = done["frames"], info["fps"]
-
     record = {
         "input": path.name,
         "input_type": "video",
@@ -349,8 +344,8 @@ def run_video(
         "save_png16": write_png16,
         "png16_depth_m_is_k_over_value": 65535 / scale if write_png16 else None,
         "color_scale_inverse_depth": scale,
-        "frames": frames,
-        "fps": fps,
+        "frames": done["frames"],
+        "fps": info["fps"],
         "depth_m_p1": float(near),
         "depth_m_p99": float(far),
         "gpu": done["gpu"],
@@ -359,12 +354,25 @@ def run_video(
         "wall_s": wall,
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return out_dir
 
-    details, timing = run_details(done, wall)
+
+def show_video(out_dir: Path, record: dict) -> tuple[str, str, str, list[str]]:
+    """Build what the page shows for a saved video run.
+
+    Returns
+    -------
+    tuple[str, str, str, list[str]]
+        The colored depth video, the color bar, the HTML summary and the saved files.
+    """
+    video = out_dir / f"{file_stem(Path(record['input']))}-depth.mp4"
+    frames, fps, mode = record["frames"], record["fps"], record["mode"]
+    near, far = record["depth_m_p1"], record["depth_m_p99"]
+    details, timing = run_details(record)
     summary = stats_html(
         [
             ("Frames", f"{frames:,}", "", f"{fps:.2f} fps, {mode}"),
-            ("Focal length", f"{info['focallength_px']:.1f}", "px", done["focal_source"]),
+            ("Focal length", f"{record['focallength_px']:.1f}", "px", record["focal_source"]),
             ("Near", f"{near:.2f}", "m", "1st percentile, all frames"),
             ("Far", f"{far:.2f}", "m", "99th percentile, all frames"),
             *details,
@@ -373,8 +381,25 @@ def run_video(
     summary += timing + saved_html(out_dir)
     # upstream's video colors run linearly in inverse depth, from infinity to the first frame's
     # nearest point plus headroom; nearer points later on stay red
-    scale_bar = scale_html(f"{1 / scale:.2f} m", "infinitely far")
-    return str(video_path_out), scale_bar, summary, [str(video_path_out), str(out_dir / "run.json")]
+    scale_bar = scale_html(f"{1 / record['color_scale_inverse_depth']:.2f} m", "infinitely far")
+    return str(video), scale_bar, summary, [str(video), str(out_dir / "run.json")]
+
+
+def show(out_dir: Path) -> tuple:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple
+        The input type, depth image, depth video, color bar, HTML summary, saved files and the
+        scene for the 3D view; the ones of the other input type are empty.
+    """
+    record = runs.read_record(out_dir)
+    if record["input_type"] == "video":
+        video, scale_bar, summary, files = show_video(out_dir, record)
+        return "Video", None, video, scale_bar, summary, gr.File(files, visible=True), None
+    colored, scale_bar, summary, files, scene = show_image(out_dir, record)
+    return "Image", colored, None, scale_bar, summary, gr.File(files, visible=True), scene
 
 
 def run(
@@ -389,8 +414,8 @@ def run(
     window: float | None,
     overlap: float | None,
     progress: gr.Progress = gr.Progress(),  # noqa: B008 - Gradio injects the tracker this way
-) -> tuple[np.ndarray | None, str | None, str, str, gr.File, view3d.Scene | None]:
-    """Run the image or the video path, by the chosen input type.
+) -> tuple:
+    """Run the image or the video path, by the chosen input type, and show the results.
 
     Parameters
     ----------
@@ -414,12 +439,11 @@ def run(
     Returns
     -------
     tuple
-        Depth image, depth video, color bar, HTML summary, saved files and the scene for the 3D
-        view; the ones of the other input type are empty.
+        As ``show``.
     """
     f_px = f_px or None  # Gradio sends 0 or None for an empty number box
     if input_type == "Video":
-        video, scale_bar, summary, files = run_video(
+        out_dir = run_video(
             video_path,
             model_name,
             f_px,
@@ -430,11 +454,9 @@ def run(
             int(overlap or 0),
             progress,
         )
-        return None, video, scale_bar, summary, gr.File(files, visible=True), None
-    colored, scale_bar, summary, files, scene = run_image(
-        image_path, model_name, f_px, precision, write_png16
-    )
-    return colored, None, scale_bar, summary, gr.File(files, visible=True), scene
+    else:
+        out_dir = run_image(image_path, model_name, f_px, precision, write_png16)
+    return show(out_dir)
 
 
 def build() -> None:
@@ -506,6 +528,7 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output", "red near, blue far")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             depth = gr.Image(label="Depth", height=320, interactive=False)
             depth_video = gr.Video(label="Depth", height=320, interactive=False, visible=False)
             scale = gr.HTML(scale_html(), padding=False)
@@ -556,6 +579,15 @@ def build() -> None:
             window,
             overlap,
         ],
-        outputs=[depth, depth_video, scale, summary, files, scene],
+        outputs=[input_type, depth, depth_video, scale, summary, files, scene],
     )
     view3d.wire(run_event, scene, display, view)
+    # a loaded run sets the input type, whose change shows the outputs of that type
+    loaded = runs.wire(
+        saved_runs,
+        OUTPUT_FOLDER,
+        show,
+        [input_type, depth, depth_video, scale, summary, files, scene],
+        run_event,
+    )
+    view3d.wire(loaded, scene, display, view)

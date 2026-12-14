@@ -4,7 +4,7 @@ from types import ModuleType
 
 import gradio as gr
 
-from cv_apexes import view3d
+from cv_apexes import runs, view3d
 from cv_apexes.config import load_config
 from cv_apexes.registry import MODELS
 from cv_apexes.theme import CSS, build_theme, model_css
@@ -15,6 +15,58 @@ TITLE = "Computer Vision Apexes"
 def slug(model: ModuleType) -> str:
     """Folder name of the model, such as ``depth_pro_2``."""
     return model.__name__.split(".")[-2]
+
+
+def storage_panel(folders: list[str]) -> tuple[gr.HTML, list[gr.Dropdown]]:
+    """Side panel section: what is saved, with buttons that open its folder and delete it all.
+
+    Returns the usage line and every model's saved-run list, for refreshing them on page load.
+    """
+    with gr.Column(elem_classes=["nav-group", "nav-storage"]):
+        gr.HTML('<div class="nav-caption">Saved results</div>', padding=False)
+        note = gr.HTML(runs.usage_html(folders), padding=False)
+        reveal = gr.Button("Open folder", variant="secondary", size="sm")
+        ask = gr.Button("Delete all saved results", variant="secondary", size="sm")
+        with gr.Column(visible=False, elem_classes=["storage-confirm"]) as confirm:
+            gr.HTML(
+                '<div class="storage-note">Every model\'s runs and camera previews are deleted '
+                "from the output folder. This cannot be undone.</div>",
+                padding=False,
+            )
+            with gr.Row():
+                delete = gr.Button("Delete", variant="stop", size="sm", min_width=0)
+                cancel = gr.Button("Cancel", variant="secondary", size="sm", min_width=0)
+
+    pickers = [dropdown for _, dropdown in runs.PICKERS]
+
+    def delete_runs() -> list:
+        freed = runs.delete_all(folders)
+        gr.Info(f"Deleted {runs.human(freed)} of saved results.")
+        return [
+            runs.usage_html(folders),
+            gr.Button(visible=True),
+            gr.Column(visible=False),
+            *(runs.refreshed(folder) for folder, _ in runs.PICKERS),
+        ]
+
+    def open_folder() -> None:
+        output_dir = runs.open_folder()
+        gr.Info(f"Opened {output_dir} on {runs.machine()}.")
+
+    reveal.click(open_folder, show_progress="hidden", queue=False)
+    ask.click(
+        lambda: (runs.usage_html(folders), gr.Button(visible=False), gr.Column(visible=True)),
+        outputs=[note, ask, confirm],
+        show_progress="hidden",
+    )
+    cancel.click(
+        lambda: (gr.Button(visible=True), gr.Column(visible=False)),
+        outputs=[ask, confirm],
+        show_progress="hidden",
+        queue=False,
+    )
+    delete.click(delete_runs, outputs=[note, ask, confirm, *pickers])
+    return note, pickers
 
 
 def main() -> None:
@@ -46,6 +98,7 @@ def main() -> None:
                                     size="md",
                                     elem_classes=["nav-item", f"model-{slug(model)}"],
                                 )
+                storage = gr.Column(elem_classes=["nav-storage-slot"])
             # The tab bar is hidden; the list on the left switches the tabs
             with (
                 gr.Column(scale=1, min_width=320),
@@ -56,6 +109,10 @@ def main() -> None:
                         model.NAME, id=slug(model), elem_classes=["model", f"model-{slug(model)}"]
                     ):
                         model.build()
+        # after the pages, whose saved-run lists the delete button refreshes
+        folders = [model.OUTPUT_FOLDER for model in MODELS]
+        with storage:
+            note, pickers = storage_panel(folders)
         # marks the end of the page, which is otherwise hard to tell from more content below
         gr.HTML(
             f'<div class="app-foot" role="contentinfo"><span class="wordmark">{TITLE}</span>'
@@ -70,6 +127,13 @@ def main() -> None:
             return [gr.Tabs(selected=chosen)] + [
                 gr.Button(variant="primary" if name == chosen else "secondary") for name in buttons
             ]
+
+        # the lists were filled when the app started: bring them up to date on each page load
+        demo.load(
+            lambda: [runs.usage_html(folders), *(runs.refreshed(f) for f, _ in runs.PICKERS)],
+            outputs=[note, *pickers],
+            show_progress="hidden",
+        )
 
         for name, button in buttons.items():
             button.click(
@@ -86,13 +150,16 @@ def main() -> None:
             model_css(slug(model), model.ACCENT) + getattr(model, "CSS", "") for model in MODELS
         )
     )
-    # the output folder is served too, for viewers that load saved results by URL (4DAnyone)
+    output_dir = str(load_config().paths.output_dir)
+    # results are served from the output folder as they are, not copied to Gradio's cache, and
+    # by URL to the viewers that load them themselves (the 3D views, 4DAnyone's orbit)
+    gr.set_static_paths([output_dir])
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1",
         theme=build_theme(),
         css=css,
         footer_links=[],
-        allowed_paths=[str(load_config().paths.output_dir)],
+        allowed_paths=[output_dir],
     )
 
 

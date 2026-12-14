@@ -24,6 +24,8 @@ from cv_apexes.theme import section_label
 DISPLAYS = ("Points", "Surface")
 DEFAULT_DISPLAY = "Points"
 VIEWER_HEIGHT = 600
+# Bytes per point in the viewer's .bin: float32 position (3), float32 footprint, uint8 color (3)
+POINT_BYTES = 12 + 4 + 3
 THREE = "https://esm.sh/three@0.160.0"
 
 TEMPLATE = """
@@ -337,7 +339,15 @@ def points_value(
         f.write(positions.tobytes())
         f.write(np.ascontiguousarray(cloud["footprints"], dtype=np.float32).tobytes())
         f.write(np.ascontiguousarray(cloud["colors"], dtype=np.uint8).tobytes())
-    value: dict[str, Any] = {"kind": "points", "url": _url(path), "count": len(positions)}
+    return saved_points_value(path, frames, fps)
+
+
+def saved_points_value(
+    path: Path, frames: list[int] | None = None, fps: float | None = None
+) -> dict[str, Any]:
+    """Return the viewer's value for a points file ``points_value`` wrote, without the camera."""
+    count = path.stat().st_size // POINT_BYTES
+    value: dict[str, Any] = {"kind": "points", "url": _url(path), "count": count}
     if frames is not None and len(frames) > 1:
         value |= {"frames": list(frames), "fps": fps or 10}
     return value

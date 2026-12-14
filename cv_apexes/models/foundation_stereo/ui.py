@@ -3,15 +3,13 @@
 import json
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 
 import gradio as gr
 import numpy as np
 from PIL import Image
 
-from cv_apexes import view3d
-from cv_apexes.config import load_config
+from cv_apexes import runs, view3d
 from cv_apexes.models.foundation_stereo import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import (
@@ -31,6 +29,7 @@ CODE = "https://github.com/NVlabs/FoundationStereo"
 FAST_PAPER = "https://arxiv.org/abs/2512.11130"
 FAST_CODE = "https://github.com/NVlabs/Fast-FoundationStereo"
 ACCENT = ("#1F6B5C", "#7FCDB8")  # teal
+OUTPUT_FOLDER = "foundation_stereo"
 
 DEFAULT_CHECKPOINT = "FoundationStereo ViT-L (23-51-11)"
 # corners of a surface triangle may differ in depth by this ratio per pixel: cuts it at edges
@@ -48,21 +47,6 @@ TIMING_COLORS = [
     "var(--accent)",
     "color-mix(in srgb, var(--accent) 65%, transparent)",
 ]
-
-
-def new_out_dir() -> Path:
-    """Make a fresh, timestamped folder under the configured output folder."""
-    root = load_config().paths.output_dir / "foundation_stereo"
-    root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    for attempt in range(1, 1000):
-        out_dir = root / (stamp if attempt == 1 else f"{stamp}-{attempt}")
-        try:
-            out_dir.mkdir()
-        except FileExistsError:
-            continue
-        return out_dir
-    raise gr.Error(f"Too many runs in one second under {root}.")
 
 
 def parse_k(text: str) -> list[float] | None:
@@ -148,8 +132,7 @@ def run(
     Returns
     -------
     tuple
-        Disparity image, HTML summary, saved files and the scene for the 3D view (``None``
-        without K).
+        As ``show``.
     """
     if left_path is None or right_path is None:
         raise gr.Error("Upload both the left and the right image.")
@@ -181,26 +164,13 @@ def run(
     )
     wall = time.perf_counter() - begin
 
-    out_dir = new_out_dir()
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     for file, content in result["files"].items():
         (out_dir / file).write_bytes(content)
     stats = result["stats"]
     viewer = result["viewer"]
-    scene = None
-    if viewer is not None:
-        rgb = np.asarray(Image.open(out_dir / "left.png").convert("RGB"))
-        step = viewer["step"]
-        rows, cols = viewer["mask"].shape
-        v, u = np.mgrid[0:rows, 0:cols].astype(np.float32) * step
-        scene = view3d.Scene(
-            rgb=rgb,
-            points=viewer["points"],
-            valid=viewer["mask"],
-            pixels=(u, v, viewer["width"], viewer["height"]),
-            out_dir=out_dir,
-            name=re.sub(r"[^\w.-]+", "_", left.stem).strip("._") or "left",
-            max_depth_ratio=MAX_DEPTH_RATIO**step,
-        )
+    if viewer is not None:  # the subsampled point map, for the 3D view of a loaded run
+        np.savez_compressed(out_dir / "viewer.npz", **viewer)
     record = {
         "left": left.name,
         "right": right.name,
@@ -211,19 +181,54 @@ def run(
         "wall_s": wall,
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir)
 
-    height, width = stats["shape"]
+
+def show(out_dir: Path) -> tuple:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple
+        Disparity image, HTML summary, saved files and the scene for the 3D view (``None``
+        without K, and for runs saved before ``viewer.npz`` was kept).
+    """
+    record = runs.read_record(out_dir)
+    options = record["options"]
+    has_depth = options["intrinsics"] is not None
+    scene = None
+    if (out_dir / "viewer.npz").exists():
+        with np.load(out_dir / "viewer.npz") as saved:
+            viewer = dict(saved)
+        rgb = np.asarray(Image.open(out_dir / "left.png").convert("RGB"))
+        step = int(viewer["step"])
+        rows, cols = viewer["mask"].shape
+        v, u = np.mgrid[0:rows, 0:cols].astype(np.float32) * step
+        scene = view3d.Scene(
+            rgb=rgb,
+            points=viewer["points"],
+            valid=viewer["mask"],
+            pixels=(u, v, int(viewer["width"]), int(viewer["height"])),
+            out_dir=out_dir,
+            name=re.sub(r"[^\w.-]+", "_", Path(record["left"]).stem).strip("._") or "left",
+            max_depth_ratio=MAX_DEPTH_RATIO**step,
+        )
+
+    height, width = record["shape"]
+    scale, hiera = options["scale"], options["hiera"]
     items = [
         ("Size", f"{width}×{height}", "", f"scale {scale:g}" + (", hierarchical" if hiera else "")),
-        ("Disparity", f"{stats['disp_p1']:.0f}–{stats['disp_p99']:.0f}", "px", "1st–99th pct."),
-        ("Valid", f"{stats['valid'] * 100:.0f}", "%", "pixels with a match"),
+        ("Disparity", f"{record['disp_p1']:.0f}–{record['disp_p99']:.0f}", "px", "1st–99th pct."),
+        ("Valid", f"{record['valid'] * 100:.0f}", "%", "pixels with a match"),
     ]
-    if viewer is not None:
+    if has_depth:
         items.append(
-            ("Depth", f"{stats['depth_p1']:.2f}–{stats['depth_p99']:.2f}", "m", "1st–99th pct.")
+            ("Depth", f"{record['depth_p1']:.2f}–{record['depth_p99']:.2f}", "m", "1st–99th pct.")
         )
-    items.append(("GPU memory", f"{stats['peak_memory_gb']:.1f}", "GB", f"peak on {stats['gpu']}"))
-    times = stats["timings"]
+    items.append(
+        ("GPU memory", f"{record['peak_memory_gb']:.1f}", "GB", f"peak on {record['gpu']}")
+    )
+    times, wall = record["timings_s"], record["wall_s"]
     summary = stats_html(items) + timing_html(
         [
             ("Start-up", max(wall - sum(times.values()), 0.0)),
@@ -233,13 +238,15 @@ def run(
         ],
         TIMING_COLORS,
     )
-    if viewer is None:
+    if not has_depth:
         summary += (
             "<p class='stereo-note'>No K and baseline were given, so there is no depth or 3D view: "
             "only the disparity.</p>"
         )
     summary += saved_html(out_dir)
-    downloads = [str(p) for p in sorted(out_dir.iterdir()) if p.is_file()]
+    downloads = [
+        str(p) for p in sorted(out_dir.iterdir()) if p.is_file() and p.name != "viewer.npz"
+    ]
     return str(out_dir / "disparity.png"), summary, gr.File(downloads, visible=True), scene
 
 
@@ -353,6 +360,7 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             disparity = gr.Image(label="Disparity", height=320, interactive=False)
             summary = gr.HTML(padding=False)
             files = saved_files()
@@ -389,3 +397,7 @@ def build() -> None:
         outputs=[disparity, summary, files, scene],
     )
     view3d.wire(run_event, scene, display, view)
+    loaded = runs.wire(
+        saved_runs, OUTPUT_FOLDER, show, [disparity, summary, files, scene], run_event
+    )
+    view3d.wire(loaded, scene, display, view)

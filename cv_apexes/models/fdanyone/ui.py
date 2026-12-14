@@ -14,7 +14,7 @@ import gradio as gr
 import numpy as np
 from PIL import Image, ImageOps
 
-from cv_apexes.config import load_config
+from cv_apexes import runs
 from cv_apexes.models.fdanyone import preview, remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import model_header, saved_files, saved_html, section_label, stats_html
@@ -24,6 +24,7 @@ NAME = "4DAnyone"
 PAPER = "https://arxiv.org/abs/2608.20335"
 CODE = "https://github.com/ant-research/4DAnyone"
 ACCENT = ("#7A2E5C", "#E59AC6")  # plum
+OUTPUT_FOLDER = "4danyone"
 
 INPUT_TYPES = ("Video", "Photo")
 # A photo becomes a still video, as in the trial: the same frame this many times at this rate
@@ -153,21 +154,6 @@ CSS = (
 )
 
 
-def new_out_dir() -> Path:
-    """Make a fresh, timestamped folder under the configured output folder."""
-    root = load_config().paths.output_dir / "4danyone"
-    root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    for attempt in range(1, 1000):
-        out_dir = root / (stamp if attempt == 1 else f"{stamp}-{attempt}")
-        try:
-            out_dir.mkdir()
-        except FileExistsError:
-            continue
-        return out_dir
-    raise gr.Error(f"Too many runs in one second under {root}.")
-
-
 def still_video(photo: Path, path: Path) -> Path:
     """Write a photo as a still video of ``STILL_FRAMES`` frames, the model's only input form."""
     with Image.open(photo) as image:
@@ -247,7 +233,7 @@ def make_preview(
     """
     settings = camera_settings(views_per_layer, pitches, start_yaw, yaw_span)
     frame = preview.grab_frame(input_type, video_path, photo_path, start_time)
-    root = load_config().paths.output_dir / "4danyone" / "previews"
+    root = runs.root(OUTPUT_FOLDER) / "previews"
     out_dir = root / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     out_dir.mkdir(parents=True)
     progress(None, desc="Depth and mask of the first frame on Modal")
@@ -383,9 +369,9 @@ def run(
     Returns
     -------
     tuple[str, str, gr.File, dict]
-        The mosaic video, the HTML summary, the saved files and the orbit viewer's views.
+        As ``show``.
     """
-    out_dir = new_out_dir()
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     if input_type == "Photo":
         if photo_path is None:
             raise gr.Error("Upload a photo first.")
@@ -436,10 +422,9 @@ def run(
     (out_dir / "log.txt").write_text("\n".join(log) + "\n")
 
     cameras = json.loads((out_dir / "cameras.json").read_text())["cameras"]
-    metadata = json.loads((out_dir / "metadata.json").read_text())
     progress(None, desc="Tiling the views")
     videos = [out_dir / camera["video"] for camera in cameras]
-    mosaic_path = mosaic(videos, len(layer_pitches), out_dir / "mosaic.mp4")
+    mosaic(videos, len(layer_pitches), out_dir / "mosaic.mp4")
 
     record = {
         "input": name,
@@ -451,24 +436,44 @@ def run(
         "wall_s": wall,
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir)
 
+
+def show(out_dir: Path) -> tuple[str, str, gr.File, dict]:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple[str, str, gr.File, dict]
+        The mosaic video, the HTML summary, the saved files and the orbit viewer's views.
+    """
+    record = runs.read_record(out_dir)
+    cameras = json.loads((out_dir / "cameras.json").read_text())["cameras"]
+    metadata = json.loads((out_dir / "metadata.json").read_text())
+    options, wall, seconds, gpu = (
+        record["options"],
+        record["wall_s"],
+        record["seconds"],
+        record["gpu"],
+    )
+    layers, yaw_span = len(options["layer_pitches"]), options["yaw_span"]
     generation = metadata["generation"]
     output = metadata["output"]
     summary = stats_html(
         [
-            ("Views", f"{len(cameras)}", "", f"{len(layer_pitches)} height(s), {yaw_span}° span"),
+            ("Views", f"{len(cameras)}", "", f"{layers} height(s), {yaw_span}° span"),
             (
                 "Frames",
                 f"{output['frames_per_video']}",
                 "",
                 f"{output['width']}x{output['height']} at {float(Fraction(output['fps'])):.4g} fps",
             ),
-            ("GPU time", f"{done['seconds'] / 60:.1f}", "min", f"{wall / 60:.1f} min in all"),
+            ("GPU time", f"{seconds / 60:.1f}", "min", f"{wall / 60:.1f} min in all"),
             (
                 "GPU memory",
                 f"{generation['peak_vram_allocated_bytes'] / 1e9:.1f}",
                 "GB",
-                f"peak allocated on {done['gpu']}",
+                f"peak allocated on {gpu}",
             ),
         ],
     ) + saved_html(out_dir)
@@ -484,7 +489,7 @@ def run(
         ]
     }
     downloads = [str(out_dir / f) for f in ("mosaic.mp4", "cameras.json", "metadata.json")]
-    return str(mosaic_path), summary, gr.File(downloads, visible=True), viewer
+    return str(out_dir / "mosaic.mp4"), summary, gr.File(downloads, visible=True), viewer
 
 
 def build() -> None:
@@ -591,6 +596,7 @@ def build() -> None:
                 elem_classes=["hint"],
             )
     section_label("Output", "all views")
+    saved_runs = runs.picker(OUTPUT_FOLDER)
     with gr.Row(equal_height=False):
         with gr.Column(scale=6, min_width=280):
             tiled = gr.Video(label="Views", height=420, interactive=False)
@@ -643,7 +649,7 @@ def build() -> None:
             cancels=[previewing],
             show_progress="hidden",
         )
-    button.click(
+    run_event = button.click(
         run,
         inputs=[
             input_type,
@@ -663,3 +669,4 @@ def build() -> None:
         ],
         outputs=[tiled, summary, files, viewer],
     )
+    runs.wire(saved_runs, OUTPUT_FOLDER, show, [tiled, summary, files, viewer], run_event)

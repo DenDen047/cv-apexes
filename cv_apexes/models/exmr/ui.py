@@ -3,14 +3,13 @@
 import json
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import gradio as gr
 import numpy as np
 
-from cv_apexes.config import load_config
+from cv_apexes import runs
 from cv_apexes.models.exmr import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import VIEWER_CLEAR, model_header, saved_files, section_label, stats_html
@@ -20,6 +19,7 @@ NAME = "ExMR"
 PAPER = "https://arxiv.org/abs/2610.26213"
 CODE = "https://github.com/twehrbein/ExMR"
 ACCENT = ("#35624A", "#7DBE98")  # moss green
+OUTPUT_FOLDER = "exmr"
 
 # The defaults are the setup of the owner's trial: balanced, which gave the most accurate motion he
 # had seen (the other modes were compared on time only: on an A100 fast took 84 s, balanced 100 s,
@@ -134,8 +134,7 @@ def run(
     Returns
     -------
     tuple[str, str, str, gr.File, str]
-        The camera-view video, the world-view video, the animated GLB, the downloadable files and
-        an HTML summary.
+        As ``show``.
     """
     if video_path is None:
         raise gr.Error("Upload a video first.")
@@ -166,11 +165,9 @@ def run(
     )
     wall = time.perf_counter() - begin
 
-    out_dir = load_config().paths.output_dir / "exmr" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     for file, content in result["files"].items():
         (out_dir / file).write_bytes(content)
-    stats = result["stats"]
     overrides = {"detector": detector, "pose_backend": pose_backend}
     overrides |= {"sapiens2_resolution": sapiens2_resolution, "vo": vo}
     record = {
@@ -179,18 +176,32 @@ def run(
         "overrides": {part: value for part, value in overrides.items() if value != FROM_MODE},
         "options": settings,
         "wall_s": wall,
-        **stats,
+        **result["stats"],
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir)
 
+
+def show(out_dir: Path) -> tuple[str, str, str, gr.File, str]:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple[str, str, str, gr.File, str]
+        The camera-view video, the world-view video, the animated GLB, the downloadable files and
+        an HTML summary.
+    """
+    record = runs.read_record(out_dir)
+    name = re.sub(r"[^\w.-]+", "_", Path(record["input"]).stem).strip("._") or "video"
+    options, wall = record["options"], record["wall_s"]
     with np.load(out_dir / "results.npz") as results:
         frames, fps = len(results["smplx_global_transl"]), float(results["fps"])
     summary = stats_html(
         [
-            ("Mode", mode, "", setup_text(parts, static_cam)),
+            ("Mode", record["mode"], "", setup_text(options, options["static_cam"])),
             ("Frames", f"{frames:,}", "", f"{frames / fps:.1f} s at {fps:.2f} fps"),
-            ("GPU time", f"{stats['seconds']:.0f}", "s", f"{wall:.0f} s in all, {stats['gpu']}"),
-            ("GPU memory", f"{stats['peak_memory_gb']:.1f}", "GB", "PyTorch peak"),
+            ("GPU time", f"{record['seconds']:.0f}", "s", f"{wall:.0f} s in all, {record['gpu']}"),
+            ("GPU memory", f"{record['peak_memory_gb']:.1f}", "GB", "PyTorch peak"),
         ],
         saved=out_dir,
     )
@@ -302,6 +313,7 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             with gr.Row():
                 incam = gr.Video(label="Camera view", height=300, min_width=200)
                 world = gr.Video(label="World view", height=300, min_width=200)
@@ -318,7 +330,7 @@ def build() -> None:
     setup_inputs = [mode, detector, pose_backend, sapiens2_resolution, vo, static_cam]
     for control in setup_inputs:
         control.change(setup_hint, inputs=setup_inputs, outputs=setup, show_progress="hidden")
-    button.click(
+    run_event = button.click(
         run,
         inputs=[
             video,
@@ -338,3 +350,4 @@ def build() -> None:
         ],
         outputs=[incam, world, mesh, files, summary],
     )
+    runs.wire(saved_runs, OUTPUT_FOLDER, show, [incam, world, mesh, files, summary], run_event)

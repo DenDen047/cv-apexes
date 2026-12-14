@@ -3,13 +3,12 @@
 import json
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import gradio as gr
 
-from cv_apexes.config import load_config
+from cv_apexes import runs
 from cv_apexes.models.gvhmr import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import VIEWER_CLEAR, model_header, saved_files, section_label, stats_html
@@ -19,6 +18,7 @@ NAME = "GVHMR"
 PAPER = "https://arxiv.org/abs/2409.06662"
 CODE = "https://github.com/zju3dv/GVHMR"
 ACCENT = ("#5B4E8C", "#B3A6E6")  # violet
+OUTPUT_FOLDER = "gvhmr"
 
 # The camera motion choices: upstream's three paths through tools/demo/demo.py. The default is
 # upstream's (SimpleVO, its argparse default since 2025-03); the trial ran static and SimpleVO.
@@ -49,8 +49,7 @@ def run(
     Returns
     -------
     tuple[str, str, str, gr.File, str]
-        The camera-view video, the world-view video, the animated GLB, the downloadable files and
-        an HTML summary.
+        As ``show``.
     """
     if video_path is None:
         raise gr.Error("Upload a video first.")
@@ -72,32 +71,54 @@ def run(
     )
     wall = time.perf_counter() - begin
 
-    out_dir = load_config().paths.output_dir / "gvhmr" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     for file, content in result["files"].items():
         (out_dir / file).write_bytes(content)
-    stats = result["stats"]
-    record = {"input": path.name, "camera": camera, "options": settings, "wall_s": wall, **stats}
+    record = {
+        "input": path.name,
+        "camera": camera,
+        "options": settings,
+        "wall_s": wall,
+        **result["stats"],
+    }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir)
 
-    frames = stats["frames"]
+
+def show(out_dir: Path) -> tuple[str, str, str, gr.File, str]:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple[str, str, str, gr.File, str]
+        The camera-view video, the world-view video, the animated GLB, the downloadable files and
+        an HTML summary.
+    """
+    record = runs.read_record(out_dir)
+    name = re.sub(r"[^\w.-]+", "_", Path(record["input"]).stem).strip("._") or "video"
+    f_mm, frames, wall = record["options"]["f_mm"], record["frames"], record["wall_s"]
     summary = stats_html(
         [
-            ("Camera", camera, "", f"f = {f_mm:g} mm" if f_mm else "focal length estimated"),
+            (
+                "Camera",
+                record["camera"],
+                "",
+                f"f = {f_mm:g} mm" if f_mm else "focal length estimated",
+            ),
             (
                 "Frames",
                 f"{frames:,}",
                 "",
                 f"{frames / remote.GVHMR_FPS:.1f} s at {remote.GVHMR_FPS} fps",
             ),
-            ("GPU time", f"{stats['seconds']:.0f}", "s", f"{wall:.0f} s in all, {stats['gpu']}"),
+            ("GPU time", f"{record['seconds']:.0f}", "s", f"{wall:.0f} s in all, {record['gpu']}"),
         ],
         saved=out_dir,
     )
     downloads = [
-        str(out_dir / file)
-        for file in result["files"]
-        if file.endswith((".pt", ".npz", ".glb", "overlay.mp4"))
+        str(p)
+        for p in sorted(out_dir.iterdir())
+        if p.name.endswith((".pt", ".npz", ".glb", "overlay.mp4"))
     ]
     downloads.append(str(out_dir / f"{name}_3_incam_global_horiz.mp4"))
     return (
@@ -150,6 +171,7 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             with gr.Row():
                 incam = gr.Video(label="Camera view", height=300, min_width=200)
                 world = gr.Video(label="World view", height=300, min_width=200)
@@ -163,8 +185,9 @@ def build() -> None:
         clear_color=VIEWER_CLEAR,
         elem_classes=["viewer"],
     )
-    button.click(
+    run_event = button.click(
         run,
         inputs=[video, camera, f_mm, verbose],
         outputs=[incam, world, mesh, files, summary],
     )
+    runs.wire(saved_runs, OUTPUT_FOLDER, show, [incam, world, mesh, files, summary], run_event)

@@ -41,7 +41,7 @@ pixi run upload-assets
 pixi run ui
 ```
 
-Open http://127.0.0.1:7860, pick a model from the list of tasks on the left, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom). Depth results show one point per pixel, with a point size slider that applies as you drag it, or a surface through the points.
+Open http://127.0.0.1:7860, pick a model from the list of tasks on the left, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Each model's **Saved runs** list shows its earlier results again without running anything. **Open folder** at the bottom of the task list opens the output folder in the file manager of the computer that runs the UI, and **Delete all saved results** at the bottom of the task list removes every model's saved runs from the output folder. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom). Depth results show one point per pixel, with a point size slider that applies as you drag it, or a surface through the points.
 
 The first run of a model builds its Modal image and bakes the weights into it, which takes a few minutes. Later runs start in seconds.
 

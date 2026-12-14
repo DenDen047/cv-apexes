@@ -163,6 +163,16 @@ footer { display: none !important; }
   color: var(--body-text-color-subdued); padding-bottom: 8px; border-bottom: 1px solid var(--border-color-primary); }
 .side-nav .nav-group, .side-nav .nav-models { flex: none !important; }
 .side-nav .nav-group { gap: 6px !important; }
+.side-nav .nav-storage-slot { flex: none !important; margin-top: 6px; padding-top: 16px;
+  border-top: 1px solid var(--border-color-primary); }
+.side-nav .storage-note { font-size: 12px; line-height: 1.5; color: var(--body-text-color-subdued); }
+.side-nav .storage-confirm button.stop { background: transparent !important;
+  color: var(--error-text-color) !important; border: 1px solid var(--error-border-color) !important; }
+.side-nav .storage-confirm button.stop:hover {
+  background: color-mix(in srgb, var(--error-text-color) 14%, transparent) !important; }
+.side-nav .storage-note b { color: var(--body-text-color); font-weight: 600; }
+.side-nav .storage-note code { font-family: var(--font-mono); font-size: 11px; background: none;
+  padding: 0; word-break: break-all; }
 /* Task heading: mono, ink, with a small marker so it reads as a group, not an entry */
 .side-nav .nav-task { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono);
   font-size: 12.5px; font-weight: 600; color: var(--body-text-color); white-space: nowrap; }

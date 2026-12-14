@@ -2,15 +2,13 @@
 
 import json
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import gradio as gr
 import numpy as np
 
-from cv_apexes import view3d
-from cv_apexes.config import load_config
+from cv_apexes import runs, view3d
 from cv_apexes.models.face_anything import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import model_header, saved_files, section_label, stats_html
@@ -20,6 +18,7 @@ NAME = "Face Anything"
 PAPER = "https://arxiv.org/abs/2604.19702"
 CODE = "https://github.com/kocasariumut/FaceAnything"
 ACCENT = ("#8C6D1F", "#E3C46B")  # ochre
+OUTPUT_FOLDER = "face_anything"
 
 # Every default is upstream's run_inference.py's, which the trial ran: all outputs, the
 # background removed, 504 px all at once
@@ -79,7 +78,7 @@ def run(
     Returns
     -------
     tuple
-        The first video to show, the downloadable files, an HTML summary and the 3D view's value.
+        As ``show``.
     """
     if media_path is None:
         raise gr.Error("Upload a photo or a video first.")
@@ -117,33 +116,57 @@ def run(
     )
     wall = time.perf_counter() - begin
 
-    out_dir = (
-        load_config().paths.output_dir / "face_anything" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    )
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     for file, content in result["files"].items():
         (out_dir / file).write_bytes(content)
-    stats = result["stats"]
-    record = {"input": path.name, "options": settings, "wall_s": wall, **stats}
-    (out_dir / "run.json").write_text(json.dumps(record, indent=1))
-
     viewer = result["viewer"]
     frames = [int(n) for n in np.asarray(viewer["frames"])]
-    view = view3d.points_value(out_dir / "points.bin", viewer, frames=frames, fps=fps)
-    view |= {
+    view3d.points_value(out_dir / "points.bin", viewer, frames=frames, fps=fps)
+    # what the 3D view needs besides points.bin, for a loaded run
+    view = {
+        "frames": frames,
+        "fps": fps,
         "fov": round(float(viewer["fov_y"]), 3),
         "target": [round(float(x), 4) for x in np.asarray(viewer["target"])],
     }
-    summary = stats_html(
-        [
-            ("Frames", f"{stats['frames']:,}", "", f"processed at {int(process_res)} px"),
-            ("Points", f"{sum(frames):,}", "", "in the 3D view, all frames"),
-            ("GPU time", f"{stats['seconds']:.0f}", "s", f"{wall:.0f} s in all, {stats['gpu']}"),
-        ],
-        saved=out_dir,
+    (out_dir / "viewer.json").write_text(json.dumps(view))
+    record = {"input": path.name, "options": settings, "wall_s": wall, **result["stats"]}
+    (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir)
+
+
+def show(out_dir: Path) -> tuple[str | None, gr.File, str, dict[str, Any] | None]:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Returns
+    -------
+    tuple
+        The first video to show, the downloadable files, an HTML summary and the 3D view's value
+        (``None`` for runs saved before ``viewer.json`` was kept).
+    """
+    record = runs.read_record(out_dir)
+    view = None
+    frames: list[int] = []
+    if (out_dir / "viewer.json").exists():
+        saved = json.loads((out_dir / "viewer.json").read_text())
+        frames = saved["frames"]
+        view = view3d.saved_points_value(out_dir / "points.bin", frames, saved["fps"])
+        view |= {"fov": saved["fov"], "target": saved["target"]}
+    wall, process_res = record["wall_s"], int(record["options"]["process_res"])
+    items = [("Frames", f"{record['frames']:,}", "", f"processed at {process_res} px")]
+    if frames:
+        items.append(("Points", f"{sum(frames):,}", "", "in the 3D view, all frames"))
+    items.append(
+        ("GPU time", f"{record['seconds']:.0f}", "s", f"{wall:.0f} s in all, {record['gpu']}")
     )
+    summary = stats_html(items, saved=out_dir)
     shown = next((out_dir / f for f in SHOWN_VIDEOS if (out_dir / f).exists()), None)
-    downloads = [str(out_dir / file) for file in sorted(result["files"])]
+    # upstream's files, not the 3D view's
+    downloads = [
+        str(p)
+        for p in sorted(out_dir.iterdir())
+        if p.is_file() and p.name not in ("run.json", "points.bin", "viewer.json")
+    ]
     return (
         str(shown) if shown else None,
         gr.File(downloads, visible=True),
@@ -252,12 +275,13 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             video = gr.Video(label="Result", height=420, interactive=False)
             summary = gr.HTML(padding=False)
             files = saved_files()
     section_label("3D", "every frame's points, drag to rotate, scroll to zoom")
     view = view3d.viewer()
-    button.click(
+    run_event = button.click(
         run,
         inputs=[
             media,
@@ -284,6 +308,7 @@ def build() -> None:
         ],
         outputs=[video, files, summary, view],
     )
+    runs.wire(saved_runs, OUTPUT_FOLDER, show, [video, files, summary, view], run_event)
 
 
 def remote_types() -> list[str]:

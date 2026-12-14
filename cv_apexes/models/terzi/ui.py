@@ -3,14 +3,13 @@
 import io
 import json
 import time
-from datetime import datetime
 from pathlib import Path
 
 import gradio as gr
 import numpy as np
 from PIL import Image, ImageOps
 
-from cv_apexes.config import load_config
+from cv_apexes import runs
 from cv_apexes.models.terzi import remote
 from cv_apexes.remote import run_remote
 from cv_apexes.theme import (
@@ -28,6 +27,7 @@ NAME = "TERZI"
 PAPER = "https://arxiv.org/abs/2611.38028"
 CODE = "https://github.com/emirhanbilgic/TERZI"
 ACCENT = ("#B4472C", "#E8866A")  # terracotta, close to the garment color in the 3D view
+OUTPUT_FOLDER = "terzi"
 
 # Mesh colors set in remote.py; the layer toggles over the 3D view use them as their swatches
 GARMENT_COLOR = "#D66040"
@@ -77,7 +77,7 @@ def model_name(garments: str, sampling: str) -> str:
     return name + "_student" if sampling == FAST else name
 
 
-def mask_overlay(image_path: str, mask_png: bytes) -> Image.Image:
+def mask_overlay(image_path: str | Path, mask_png: bytes) -> Image.Image:
     """Tint the garment mask over the upright photo, in the garment color."""
     with Image.open(image_path) as photo:
         rgb = np.asarray(ImageOps.exif_transpose(photo).convert("RGB")).astype(np.float32)
@@ -158,8 +158,7 @@ def run(
     Returns
     -------
     tuple[str | None, dict[str, str], gr.Image, gr.File, str]
-        The GLB to show, the viewer GLB of each layer choice, the garment mask over the photo,
-        the downloadable files and an HTML summary.
+        As ``show``.
     """
     if image_path is None:
         raise gr.Error("Upload a photo first.")
@@ -192,10 +191,11 @@ def run(
     )
     wall = time.perf_counter() - start
 
-    out_dir = load_config().paths.output_dir / "terzi" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
     for file, key in SAVED_FILES.items():
         (out_dir / file).write_bytes(result[key])
+    # the photo too, for the mask overlay of a loaded run
+    (out_dir / f"input{path.suffix.lower()}").write_bytes(path.read_bytes())
     used_mask = result["garment_mask_png"]
     if used_mask is not None:
         (out_dir / "garment_mask.png").write_bytes(used_mask)
@@ -212,23 +212,51 @@ def run(
         **stats,
     }
     (out_dir / "run.json").write_text(json.dumps(record, indent=1))
+    return show(out_dir, layers)
 
-    times = stats["timings"]
-    focal = result["K"][0, 0]
+
+def show(
+    out_dir: Path, layers: list[str]
+) -> tuple[str | None, dict[str, str], gr.Image, gr.File, str]:
+    """Build what the page shows for a saved run, just finished or chosen from the list.
+
+    Parameters
+    ----------
+    out_dir
+        The run's folder.
+    layers
+        Layers switched on in the viewer.
+
+    Returns
+    -------
+    tuple[str | None, dict[str, str], gr.Image, gr.File, str]
+        The GLB to show, the viewer GLB of each layer choice, the garment mask over the photo
+        (hidden without a mask, and for runs saved before the photo was kept), the downloadable
+        files and an HTML summary.
+    """
+    record = runs.read_record(out_dir)
+    times, wall, holes = record["timings"], record["wall_s"], record["holes"]
+    with np.load(out_dir / "body.npz") as body:
+        focal = float(body["K"][0, 0])
     summary = stats_html(
         [
-            ("Model", name, "", f"mask: {stats['garment_mask_source'] or 'none'}, holes: {holes}"),
-            ("Body", stats["body_source"], "", "SMPL-X in the camera frame"),
-            ("Vertices", f"{stats['vertices']:,}", "", f"{stats['faces']:,} faces"),
-            ("Focal length", f"{focal:.0f}", "px", stats["focal_source"]),
-            ("GPU memory", f"{stats['peak_memory_gb']:.1f}", "GB", f"peak on {stats['gpu']}"),
+            (
+                "Model",
+                record["model"],
+                "",
+                f"mask: {record['garment_mask_source'] or 'none'}, holes: {holes}",
+            ),
+            ("Body", record["body_source"], "", "SMPL-X in the camera frame"),
+            ("Vertices", f"{record['vertices']:,}", "", f"{record['faces']:,} faces"),
+            ("Focal length", f"{focal:.0f}", "px", record["focal_source"]),
+            ("GPU memory", f"{record['peak_memory_gb']:.1f}", "GB", f"peak on {record['gpu']}"),
         ],
     )
     summary += timing_html(
         [
             ("Start-up", max(wall - times["total"], 0.0)),
             ("Person mask", times["mask"]),
-            (f"Body ({stats['body_source']})", times["body"]),
+            (f"Body ({record['body_source']})", times["body"]),
             ("Garment mask", times["garment_mask"]),
             ("Model load", times["load"]),
             ("Generation", times["generate"]),
@@ -242,9 +270,10 @@ def run(
         "body": str(out_dir / "scene_body.glb"),
     }
     downloads = [str(out_dir / file) for file in ("garment.glb", "garment.obj", "body.npz")]
+    mask, photo = out_dir / "garment_mask.png", next(out_dir.glob("input.*"), None)
     overlay = (
-        gr.Image(mask_overlay(image_path, used_mask), visible=True)
-        if used_mask is not None
+        gr.Image(mask_overlay(photo, mask.read_bytes()), visible=True)
+        if mask.exists() and photo is not None
         else gr.Image(None, visible=False)
     )
     return (
@@ -330,6 +359,7 @@ def build() -> None:
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output", "drag to rotate, scroll to zoom")
+            saved_runs = runs.picker(OUTPUT_FOLDER)
             layers = gr.CheckboxGroup(
                 list(LAYERS),
                 value=list(LAYERS),
@@ -371,7 +401,7 @@ def build() -> None:
         lambda choice: gr.File(visible=BODIES[choice] == "uploaded"), body_choice, body
     )
     layers.change(shown_scene, inputs=[layers, scenes], outputs=scene)
-    button.click(
+    run_event = button.click(
         run,
         inputs=[
             image,
@@ -387,4 +417,12 @@ def build() -> None:
             layers,
         ],
         outputs=[scene, scenes, overlay, files, summary],
+    )
+    runs.wire(
+        saved_runs,
+        OUTPUT_FOLDER,
+        show,
+        [scene, scenes, overlay, files, summary],
+        run_event,
+        inputs=[layers],
     )
