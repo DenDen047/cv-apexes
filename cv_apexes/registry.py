@@ -2,6 +2,7 @@
 
 from types import ModuleType
 
+from cv_apexes.models.context_depth import ui as context_depth
 from cv_apexes.models.depth_pro_2 import ui as depth_pro_2
 from cv_apexes.models.exmr import ui as exmr
 from cv_apexes.models.face_anything import ui as face_anything
@@ -14,6 +15,7 @@ from cv_apexes.models.terzi import ui as terzi
 MODELS: list[ModuleType] = [
     depth_pro_2,
     moge_3,
+    context_depth,
     foundation_stereo,
     exmr,
     gvhmr,
