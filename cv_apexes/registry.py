@@ -7,6 +7,7 @@ from cv_apexes.models.depth_pro_2 import ui as depth_pro_2
 from cv_apexes.models.exmr import ui as exmr
 from cv_apexes.models.face_anything import ui as face_anything
 from cv_apexes.models.fdanyone import ui as fdanyone
+from cv_apexes.models.fk4world import ui as fk4world
 from cv_apexes.models.foundation_stereo import ui as foundation_stereo
 from cv_apexes.models.gvhmr import ui as gvhmr
 from cv_apexes.models.moge_3 import ui as moge_3
@@ -22,4 +23,5 @@ MODELS: list[ModuleType] = [
     fdanyone,
     terzi,
     face_anything,
+    fk4world,
 ]
