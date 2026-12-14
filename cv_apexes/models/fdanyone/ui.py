@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 from cv_apexes import runs
 from cv_apexes.models.fdanyone import preview, remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import model_header, saved_files, saved_html, section_label, stats_html
 
 TASK = "video-to-multiview-video"
@@ -25,6 +26,10 @@ PAPER = "https://arxiv.org/abs/2608.20335"
 CODE = "https://github.com/ant-research/4DAnyone"
 ACCENT = ("#7A2E5C", "#E59AC6")  # plum
 OUTPUT_FOLDER = "4danyone"
+LEDE = "Synchronized videos of a person from many viewpoints, from one casual video."
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/ant-research/4DAnyone/HEAD/docs/assets/inference-24-views.jpg"
+)
 
 INPUT_TYPES = ("Video", "Photo")
 # A photo becomes a still video, as in the trial: the same frame this many times at this rate
@@ -497,7 +502,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "Synchronized videos of a person from many viewpoints, from one casual video.",
+        LEDE,
         PAPER,
         CODE,
         "Apache-2.0",

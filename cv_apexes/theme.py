@@ -189,6 +189,9 @@ footer { display: none !important; }
   color: var(--body-text-color) !important; }
 .side-nav button.nav-item.primary { background: var(--background-fill-secondary) !important;
   border-left-color: var(--accent) !important; color: var(--body-text-color) !important; font-weight: 600; }
+/* The overview entry sits above the tasks, flush with them, in ink */
+.side-nav button.nav-item.nav-home { --accent: var(--body-text-color); margin-left: 0;
+  border-radius: 6px !important; padding-left: 12px; flex: none; }
 .model-tabs > .tab-wrapper { display: none !important; }
 .model-tabs, .model-tabs > .tabitem { border: 0 !important; padding: 0 !important; background: none !important; }
 @media (max-width: 900px) {

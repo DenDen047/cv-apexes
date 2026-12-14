@@ -11,6 +11,7 @@ import numpy as np
 from cv_apexes import runs, view3d
 from cv_apexes.models.face_anything import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import model_header, saved_files, section_label, stats_html
 
 TASK = "image-to-4d-face"
@@ -19,6 +20,14 @@ PAPER = "https://arxiv.org/abs/2604.19702"
 CODE = "https://github.com/kocasariumut/FaceAnything"
 ACCENT = ("#8C6D1F", "#E3C46B")  # ochre
 OUTPUT_FOLDER = "face_anything"
+LEDE = (
+    "Depth, normals and canonical coordinates of a face, consistent over time, from one "
+    "photo or a video."
+)
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/kocasariumut/FaceAnything/HEAD/assets/teaser.gif",
+    crop=(0.0, 0.5, 1.0, 1.0),
+)
 
 # Every default is upstream's run_inference.py's, which the trial ran: all outputs, the
 # background removed, 504 px all at once
@@ -180,8 +189,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "Depth, normals and canonical coordinates of a face, consistent over time, from one "
-        "photo or a video.",
+        LEDE,
         PAPER,
         CODE,
         "CC BY-NC 4.0, non-commercial",

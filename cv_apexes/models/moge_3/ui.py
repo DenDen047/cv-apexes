@@ -13,6 +13,7 @@ from PIL import Image, ImageOps
 from cv_apexes import runs, view3d
 from cv_apexes.models.moge_3 import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import (
     model_header,
     saved_files,
@@ -28,6 +29,12 @@ PAPER = "https://arxiv.org/abs/2607.17967"
 CODE = "https://github.com/microsoft/MoGe"
 ACCENT = ("#8A4B1F", "#E3A877")  # burnt orange
 OUTPUT_FOLDER = "moge_3"
+LEDE = "Metric point map, depth, normals and field of view from one photo, with fine detail."
+TEASER = Teaser(
+    "https://microsoft.github.io/MoGe-3/static/videos/teaser/moge3video.mp4",
+    frame=1280,
+    crop=(0.0, 0.17, 1.0, 1.0),
+)
 
 # The 3D view: the photo's colors, or gray lit by the predicted normals
 LOOKS = ("Photo", "Shaded")
@@ -232,7 +239,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "Metric point map, depth, normals and field of view from one photo, with fine detail.",
+        LEDE,
         PAPER,
         CODE,
         "MIT",

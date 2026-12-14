@@ -43,7 +43,7 @@ pixi run upload-assets
 pixi run ui
 ```
 
-Open http://127.0.0.1:7860, pick a model from the list of tasks on the left, upload your data and press Run. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Each model's **Saved runs** list shows its earlier results again without running anything. **Open folder** at the bottom of the task list opens the output folder in the file manager of the computer that runs the UI, and **Delete all saved results** at the bottom of the task list removes every model's saved runs from the output folder. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom). Depth results show one point per pixel, with a point size slider that applies as you drag it, or a surface through the points.
+Open http://127.0.0.1:7860. The first page shows every model as a card with a picture from its paper; pick a card, or a model from the list of tasks on the left, upload your data and press Run. The pictures are not in the repository: the UI downloads them from the papers' pages on its first start and keeps them under `.cache/teasers/`, so a card shows a plain panel until its picture has arrived and the page is reloaded. Results are shown in the browser and saved under `outputs/<model>/<time>/`. Each model's **Saved runs** list shows its earlier results again without running anything. **Open folder** at the bottom of the task list opens the output folder in the file manager of the computer that runs the UI, and **Delete all saved results** at the bottom of the task list removes every model's saved runs from the output folder. Results that have a 3D form, such as depth, also open in an interactive 3D viewer (drag to rotate, scroll to zoom). Depth results show one point per pixel, with a point size slider that applies as you drag it, or a surface through the points.
 
 The first run of a model builds its Modal image and bakes the weights into it, which takes a few minutes. Later runs start in seconds.
 
@@ -52,7 +52,7 @@ The first run of a model builds its Modal image and bakes the weights into it, w
 Each model is a folder under `cv_apexes/models/` with two files:
 
 - `remote.py`: the Modal app. Only GPU work goes here; weights are downloaded while the image is built, not at run time.
-- `ui.py`: the Gradio controls and the local pre- and post-processing. It defines `TASK`, `NAME`, `ACCENT` (the page's accent color, light and dark) and `build()`, which lays the page out with the helpers in `cv_apexes/theme.py`. It may also define `CSS` for styles of its own.
+- `ui.py`: the Gradio controls and the local pre- and post-processing. It defines `TASK`, `NAME`, `LEDE` (one line on what the model does, shown on its page and its card), `ACCENT` (the page's accent color, light and dark), `TEASER` (where the card's picture comes from, with the frame of a GIF or video and a crop) and `build()`, which lays the page out with the helpers in `cv_apexes/theme.py`. It may also define `CSS` for styles of its own.
 
 Register the `ui` module in `cv_apexes/registry.py`.
 

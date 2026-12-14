@@ -25,3 +25,8 @@ MODELS: list[ModuleType] = [
     face_anything,
     fk4world,
 ]
+
+
+def slug(model: ModuleType) -> str:
+    """Folder name of the model, such as ``depth_pro_2``."""
+    return model.__name__.split(".")[-2]

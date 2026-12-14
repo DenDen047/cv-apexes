@@ -11,6 +11,7 @@ import gradio as gr
 from cv_apexes import runs
 from cv_apexes.models.gvhmr import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import VIEWER_CLEAR, model_header, saved_files, section_label, stats_html
 
 TASK = "video-to-human-motion"
@@ -19,6 +20,8 @@ PAPER = "https://arxiv.org/abs/2409.06662"
 CODE = "https://github.com/zju3dv/GVHMR"
 ACCENT = ("#5B4E8C", "#B3A6E6")  # violet
 OUTPUT_FOLDER = "gvhmr"
+LEDE = "SMPL-X body motion of the main person in a video, in the camera and on the ground."
+TEASER = Teaser("https://zju3dv.github.io/gvhmr/img/teaser_v1.png", crop=(0.15, 0.0, 0.7, 1.0))
 
 # The camera motion choices: upstream's three paths through tools/demo/demo.py. The default is
 # upstream's (SimpleVO, its argparse default since 2025-03); the trial ran static and SimpleVO.
@@ -135,7 +138,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "SMPL-X body motion of the main person in a video, in the camera and on the ground.",
+        LEDE,
         PAPER,
         CODE,
         "Non-commercial research only",

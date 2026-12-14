@@ -15,6 +15,7 @@ from cv_apexes import runs, view3d
 from cv_apexes.depth_mesh import depth_points
 from cv_apexes.models.depth_pro_2 import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import (
     model_header,
     saved_files,
@@ -30,6 +31,10 @@ PAPER = "https://arxiv.org/abs/2611.26603"
 CODE = "https://github.com/apple-aiml-research/ml-depth-pro-2"
 ACCENT = ("#2D4F8E", "#8FB0EA")  # deep blue, the far end of the depth colors
 OUTPUT_FOLDER = "depth_pro_2"
+LEDE = "Metric depth in meters and the focal length, from one photo or a video."
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/apple-aiml-research/ml-depth-pro-2/HEAD/assets/images.jpg"
+)
 
 INPUT_TYPES = ("Image", "Video")
 # Room above the nearest point that fixes the 16-bit PNG's scale, as upstream's COLOR_HEADROOM
@@ -464,7 +469,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "Metric depth in meters and the focal length, from one photo or a video.",
+        LEDE,
         PAPER,
         CODE,
         "Research use only",

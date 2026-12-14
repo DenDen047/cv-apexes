@@ -12,6 +12,7 @@ from PIL import Image
 from cv_apexes import runs, view3d
 from cv_apexes.models.foundation_stereo import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import (
     icon,
     model_header,
@@ -30,6 +31,14 @@ FAST_PAPER = "https://arxiv.org/abs/2512.11130"
 FAST_CODE = "https://github.com/NVlabs/Fast-FoundationStereo"
 ACCENT = ("#1F6B5C", "#7FCDB8")  # teal
 OUTPUT_FOLDER = "foundation_stereo"
+LEDE = (
+    "Disparity, metric depth and a point cloud from a rectified stereo pair, zero-shot. "
+    "Also runs Fast-FoundationStereo, its distilled real-time version."
+)
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/NVlabs/FoundationStereo/website/static/images/intro.jpg",
+    crop=(0.215, 0.0, 0.625, 1.0),
+)
 
 DEFAULT_CHECKPOINT = "FoundationStereo ViT-L (23-51-11)"
 # corners of a surface triangle may differ in depth by this ratio per pixel: cuts it at edges
@@ -255,8 +264,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "Disparity, metric depth and a point cloud from a rectified stereo pair, zero-shot. "
-        "Also runs Fast-FoundationStereo, its distilled real-time version.",
+        LEDE,
         PAPER,
         CODE,
         "NVIDIA non-commercial",

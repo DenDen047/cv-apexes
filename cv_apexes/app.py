@@ -4,17 +4,13 @@ from types import ModuleType
 
 import gradio as gr
 
-from cv_apexes import runs, view3d
+from cv_apexes import overview, runs, teasers, view3d
 from cv_apexes.config import load_config
-from cv_apexes.registry import MODELS
+from cv_apexes.registry import MODELS, slug
 from cv_apexes.theme import CSS, build_theme, model_css
 
 TITLE = "Computer Vision Apexes"
-
-
-def slug(model: ModuleType) -> str:
-    """Folder name of the model, such as ``depth_pro_2``."""
-    return model.__name__.split(".")[-2]
+HOME = "overview"
 
 
 def storage_panel(folders: list[str]) -> tuple[gr.HTML, list[gr.Dropdown]]:
@@ -74,6 +70,7 @@ def main() -> None:
     tasks: dict[str, list[ModuleType]] = {}
     for model in MODELS:
         tasks.setdefault(model.TASK, []).append(model)
+    teasers.fetch_missing((slug(model), model.TEASER) for model in MODELS)
 
     with gr.Blocks(title=TITLE, fill_width=True) as demo:
         gr.HTML(
@@ -84,8 +81,15 @@ def main() -> None:
         )
         with gr.Row(equal_height=False, elem_classes=["shell"]):
             with gr.Column(scale=0, min_width=260, elem_classes=["side-nav"]):
+                buttons: dict[str, gr.Button] = {
+                    HOME: gr.Button(
+                        "Overview",
+                        variant="primary",
+                        size="md",
+                        elem_classes=["nav-item", "nav-home"],
+                    )
+                }
                 gr.HTML('<div class="nav-caption">Tasks</div>', padding=False)
-                buttons: dict[str, gr.Button] = {}
                 # Each task is a heading; its models hang under it on a guide line
                 for task, models in tasks.items():
                     with gr.Column(elem_classes=["nav-group"]):
@@ -94,7 +98,7 @@ def main() -> None:
                             for model in models:
                                 buttons[slug(model)] = gr.Button(
                                     model.NAME,
-                                    variant="primary" if not buttons else "secondary",
+                                    variant="secondary",
                                     size="md",
                                     elem_classes=["nav-item", f"model-{slug(model)}"],
                                 )
@@ -102,8 +106,10 @@ def main() -> None:
             # The tab bar is hidden; the list on the left switches the tabs
             with (
                 gr.Column(scale=1, min_width=320),
-                gr.Tabs(elem_classes=["model-tabs"]) as pages,
+                gr.Tabs(selected=HOME, elem_classes=["model-tabs"]) as pages,
             ):
+                with gr.Tab("Overview", id=HOME, elem_classes=["overview"]):
+                    cards = overview.build(MODELS, len(tasks))
                 for model in MODELS:
                     with gr.Tab(
                         model.NAME, id=slug(model), elem_classes=["model", f"model-{slug(model)}"]
@@ -128,10 +134,15 @@ def main() -> None:
                 gr.Button(variant="primary" if name == chosen else "secondary") for name in buttons
             ]
 
-        # the lists were filled when the app started: bring them up to date on each page load
+        # the cards and lists were filled when the app started: bring them up to date on each
+        # page load, which also shows the card pictures downloaded since
         demo.load(
-            lambda: [runs.usage_html(folders), *(runs.refreshed(f) for f, _ in runs.PICKERS)],
-            outputs=[note, *pickers],
+            lambda: [
+                overview.cards_html(MODELS),
+                runs.usage_html(folders),
+                *(runs.refreshed(f) for f, _ in runs.PICKERS),
+            ],
+            outputs=[cards, note, *pickers],
             show_progress="hidden",
         )
 
@@ -145,6 +156,7 @@ def main() -> None:
 
     css = (
         CSS
+        + overview.CSS
         + view3d.CSS
         + "\n".join(
             model_css(slug(model), model.ACCENT) + getattr(model, "CSS", "") for model in MODELS
@@ -153,13 +165,13 @@ def main() -> None:
     output_dir = str(load_config().paths.output_dir)
     # results are served from the output folder as they are, not copied to Gradio's cache, and
     # by URL to the viewers that load them themselves (the 3D views, 4DAnyone's orbit)
-    gr.set_static_paths([output_dir])
+    gr.set_static_paths([output_dir, overview.static_dir()])
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1",
         theme=build_theme(),
         css=css,
         footer_links=[],
-        allowed_paths=[output_dir],
+        allowed_paths=[output_dir, overview.static_dir()],
     )
 
 

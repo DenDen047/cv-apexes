@@ -13,6 +13,7 @@ from PIL import Image
 from cv_apexes import runs, view3d
 from cv_apexes.models.context_depth import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import (
     model_header,
     saved_files,
@@ -28,6 +29,14 @@ PAPER = "https://arxiv.org/abs/2612.15290"
 CODE = "https://github.com/Zeyu-Xiao/contextdepth"
 ACCENT = ("#5E6B16", "#C2D16E")  # olive
 OUTPUT_FOLDER = "context_depth"
+LEDE = (
+    "Metric depth of a photo and of outpaintings that widen it, with MoGe-2; optionally "
+    "one prediction picked with a reference image."
+)
+TEASER = Teaser(
+    "https://zeyu-xiao.github.io/contextdepth/static/images/social.jpg",
+    crop=(0.0, 0.0, 0.84, 1.0),
+)
 
 # Longer side of the 3D view's point grid
 VIEWER_MAX_SIDE = 640
@@ -280,8 +289,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "Metric depth of a photo and of outpaintings that widen it, with MoGe-2; optionally "
-        "one prediction picked with a reference image.",
+        LEDE,
         PAPER,
         CODE,
         "MIT; FLUX.1 dev non-commercial",

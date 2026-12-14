@@ -12,6 +12,7 @@ import numpy as np
 from cv_apexes import runs
 from cv_apexes.models.exmr import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import VIEWER_CLEAR, model_header, saved_files, section_label, stats_html
 
 TASK = "video-to-human-motion"
@@ -20,6 +21,11 @@ PAPER = "https://arxiv.org/abs/2610.26213"
 CODE = "https://github.com/twehrbein/ExMR"
 ACCENT = ("#35624A", "#7DBE98")  # moss green
 OUTPUT_FOLDER = "exmr"
+LEDE = "SMPL-X body, hand and foot motion of the main person in a video."
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/twehrbein/ExMR/HEAD/assets/teaser.jpg",
+    crop=(0.0, 0.29, 0.87, 1.0),
+)
 
 # The defaults are the setup of the owner's trial: balanced, which gave the most accurate motion he
 # had seen (the other modes were compared on time only: on an A100 fast took 84 s, balanced 100 s,
@@ -222,7 +228,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "SMPL-X body, hand and foot motion of the main person in a video.",
+        LEDE,
         PAPER,
         CODE,
         "Non-commercial research only",

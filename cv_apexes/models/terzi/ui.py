@@ -12,6 +12,7 @@ from PIL import Image, ImageOps
 from cv_apexes import runs
 from cv_apexes.models.terzi import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import (
     VIEWER_CLEAR,
     model_header,
@@ -28,6 +29,11 @@ PAPER = "https://arxiv.org/abs/2611.38028"
 CODE = "https://github.com/emirhanbilgic/TERZI"
 ACCENT = ("#B4472C", "#E8866A")  # terracotta, close to the garment color in the 3D view
 OUTPUT_FOLDER = "terzi"
+LEDE = "A separate 3D mesh of the clothes from one photo of a clothed person."
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/emirhanbilgic/TERZI/HEAD/assets/teaser.jpg",
+    crop=(0.0, 0.0, 0.5, 1.0),
+)
 
 # Mesh colors set in remote.py; the layer toggles over the 3D view use them as their swatches
 GARMENT_COLOR = "#D66040"
@@ -290,7 +296,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "A separate 3D mesh of the clothes from one photo of a clothed person.",
+        LEDE,
         PAPER,
         CODE,
         "CC BY-NC 4.0",

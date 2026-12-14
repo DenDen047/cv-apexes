@@ -9,6 +9,7 @@ import gradio as gr
 from cv_apexes import runs, splat_view
 from cv_apexes.models.fk4world import remote
 from cv_apexes.remote import run_remote
+from cv_apexes.teasers import Teaser
 from cv_apexes.theme import (
     model_header,
     saved_files,
@@ -24,6 +25,11 @@ PAPER = "https://arxiv.org/abs/2612.01299"
 CODE = "https://github.com/weiyixue999/4K4World"
 ACCENT = ("#A3243F", "#F0899D")  # crimson
 OUTPUT_FOLDER = "fk4world"
+LEDE = "3D Gaussians of a scene at 4K from 3 to 9 photos taken from the front, in seconds."
+TEASER = Teaser(
+    "https://raw.githubusercontent.com/weiyixue999/4K4World/HEAD/support/assets/five-photos-to-3d-preview.gif",
+    crop=(0.0, 0.0, 0.84, 1.0),
+)
 CSS = splat_view.CSS
 
 INPUT_MODES = ("Photos", "Photos and cameras")
@@ -261,7 +267,7 @@ def build() -> None:
     model_header(
         TASK,
         NAME,
-        "3D Gaussians of a scene at 4K from 3 to 9 photos taken from the front, in seconds.",
+        LEDE,
         PAPER,
         CODE,
         "CC BY-NC 4.0",
