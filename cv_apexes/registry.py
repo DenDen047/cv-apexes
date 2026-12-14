@@ -10,12 +10,14 @@ from cv_apexes.models.fdanyone import ui as fdanyone
 from cv_apexes.models.fk4world import ui as fk4world
 from cv_apexes.models.foundation_stereo import ui as foundation_stereo
 from cv_apexes.models.gvhmr import ui as gvhmr
+from cv_apexes.models.moge_2 import ui as moge_2
 from cv_apexes.models.moge_3 import ui as moge_3
 from cv_apexes.models.terzi import ui as terzi
 
 MODELS: list[ModuleType] = [
     depth_pro_2,
     moge_3,
+    moge_2,
     context_depth,
     foundation_stereo,
     exmr,

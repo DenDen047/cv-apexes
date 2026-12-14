@@ -1,4 +1,8 @@
-"""GPU side of MoGe-3: the network, and the upstream maps and mesh files, run on Modal."""
+"""GPU side of MoGe-3 and MoGe-2: the network, and the upstream maps and mesh files, on Modal.
+
+Both come from the same release of microsoft/MoGe, so one image holds both versions' weights and
+the MoGe-2 page runs this app too.
+"""
 
 import modal
 
@@ -6,10 +10,27 @@ from cv_apexes.config import load_config
 
 REPO = "https://github.com/microsoft/MoGe"
 REVISION = "74fbce054ebed49800de42d0ad0e83495065719a"  # "V3", the MoGe-3 release
-# Hugging Face repo and pinned revision of each checkpoint (one model.pt each)
+# Hugging Face repo, pinned revision and model version of each checkpoint (one model.pt each).
+# The weights moved from Ruicheng/ to microsoft/ on 2026-12-11; MoGe-3's are the same files.
 CHECKPOINTS = {
-    "moge-3-vitg": ("Ruicheng/moge-3-vitg", "6ef26c5a4b4148dab5ccaacdb08b72dc66380475"),
-    "moge-3-vitl": ("Ruicheng/moge-3-vitl", "184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be"),
+    "moge-3-vitg": ("microsoft/moge-3-vitg", "338f3b634fe6f67af2481d74e923542ff994c57d", "v3"),
+    "moge-3-vitl": ("microsoft/moge-3-vitl", "cad1078e31a8f138e2d36af43f456832294eb814", "v3"),
+    "moge-2-vitl-normal": (
+        "microsoft/moge-2-vitl-normal",
+        "645fabb53d03bef4aba84af20855c47b5dc0fe50",
+        "v2",
+    ),
+    "moge-2-vitl": ("microsoft/moge-2-vitl", "5d29d9b5bfe84bf9bb6426e0222894818865d5a8", "v2"),
+    "moge-2-vitb-normal": (
+        "microsoft/moge-2-vitb-normal",
+        "a32d7d4f2bfc13a25229a5a660683971ba5d51b7",
+        "v2",
+    ),
+    "moge-2-vits-normal": (
+        "microsoft/moge-2-vits-normal",
+        "3e105a1bb4e1b8e432f7533703854b9397fd8905",
+        "v2",
+    ),
 }
 WEIGHTS_DIR = "/weights"
 # Upstream's defaults, as moge infer's options; the owner's trial used all of them, with ViT-G
@@ -31,7 +52,7 @@ cache = modal.Volume.from_name(
 def _download_weights() -> None:
     from huggingface_hub import hf_hub_download
 
-    for name, (repo, revision) in CHECKPOINTS.items():
+    for name, (repo, revision, _) in CHECKPOINTS.items():
         hf_hub_download(repo, "model.pt", revision=revision, local_dir=f"{WEIGHTS_DIR}/{name}")
 
 
@@ -70,7 +91,8 @@ with image.imports():
     import numpy as np
     import torch
     import utils3d_moge as utils3d
-    from moge.model.v3 import MoGeModel
+    from moge.model.v2 import MoGeModel as MoGeModelV2
+    from moge.model.v3 import MoGeModel as MoGeModelV3
     from moge.utils.io import save_glb, save_ply
     from moge.utils.vis import colorize_depth, colorize_normal
 
@@ -94,6 +116,9 @@ def _exr(array: "np.ndarray") -> bytes:
 def predict(image_bytes: bytes, suffix: str, model_name: str, settings: dict) -> dict:
     """Estimate the point map, depth, normals and field of view of one photo, as ``moge infer``.
 
+    MoGe-2 has no refinement, so ``refine_steps`` and ``per_step`` are ignored for it, and
+    ``moge-2-vitl`` has no normal head, so its run has no normal map, as upstream.
+
     Parameters
     ----------
     image_bytes
@@ -113,17 +138,21 @@ def predict(image_bytes: bytes, suffix: str, model_name: str, settings: dict) ->
     -------
     dict
         ``files``: file name to content, upstream's ``--maps`` (``depth_vis.png``, ``depth.exr``,
-        ``mask.png``, ``points.exr``, ``normal.png``, ``fov.json``), its ``mesh.glb`` and
+        ``mask.png``, ``points.exr``, ``normal.png`` if the model predicts normals, ``fov.json``), its ``mesh.glb`` and
         ``pointcloud.ply`` when asked for, and per step ``steps/depth_vis_<i>.png`` and
         ``steps/depth_<i>.exr`` (0 is the initial prediction). ``viewer``: the point map,
         normals and edge-cleaned mask subsampled to at most ``VIEWER_MAX_SIDE`` on the longer
-        side (``points``, ``normal``, ``mask``) with ``step``, ``height`` and ``width`` of the
+        side (``points``, ``normal`` if predicted, ``mask``) with ``step``, ``height`` and ``width`` of the
         full map. ``stats``: ``fov_x``, ``fov_y``, ``focal_px`` (horizontal, in pixels of the
         maps), ``depth_p1``, ``depth_p99``, ``valid`` (fraction of pixels), ``timings`` (seconds
         of ``load``, ``infer`` and ``export``), ``gpu`` and ``peak_memory_gb``.
     """
     start = time.perf_counter()
-    model = MoGeModel.from_pretrained(f"{WEIGHTS_DIR}/{model_name}/model.pt").cuda().eval()
+    version = CHECKPOINTS[model_name][2]
+    model_class = MoGeModelV3 if version == "v3" else MoGeModelV2
+    model = model_class.from_pretrained(f"{WEIGHTS_DIR}/{model_name}/model.pt").cuda().eval()
+    if version == "v2" and settings["use_fp16"]:  # as moge infer does for v1 and v2
+        model.half()
     torch.cuda.reset_peak_memory_stats()
     loaded = time.perf_counter()
 
@@ -142,23 +171,25 @@ def predict(image_bytes: bytes, suffix: str, model_name: str, settings: dict) ->
         image = cv2.resize(image, (width, height), cv2.INTER_AREA)
     tensor = torch.tensor(image / 255, dtype=torch.float32, device="cuda").permute(2, 0, 1)
 
+    options = {
+        "fov_x": settings["fov_x"],
+        "resolution_level": settings["resolution_level"],
+        "num_tokens": settings["num_tokens"],
+        "use_fp16": settings["use_fp16"],
+    }
+    per_step = version == "v3" and settings["per_step"]
+    if version == "v3":
+        options |= {"refine_steps": settings["refine_steps"], "return_per_step": per_step}
     with torch.inference_mode():
-        output = model.infer(
-            tensor,
-            fov_x=settings["fov_x"],
-            resolution_level=settings["resolution_level"],
-            num_tokens=settings["num_tokens"],
-            refine_steps=settings["refine_steps"],
-            return_per_step=settings["per_step"],
-            use_fp16=settings["use_fp16"],
-        )
+        output = model.infer(tensor, **options)
     torch.cuda.synchronize()
     inferred = time.perf_counter()
-    points = output["points"].cpu().numpy()
-    depth = output["depth"].cpu().numpy()
+    # fp32 even when the model ran in half precision
+    points = output["points"].float().cpu().numpy()
+    depth = output["depth"].float().cpu().numpy()
     mask = output["mask"].cpu().numpy()
-    intrinsics = output["intrinsics"].cpu().numpy()
-    normal = output["normal"].cpu().numpy()
+    intrinsics = output["intrinsics"].float().cpu().numpy()
+    normal = output["normal"].float().cpu().numpy() if "normal" in output else None
 
     # upstream's --maps
     fov_x, fov_y = (float(np.rad2deg(a)) for a in utils3d.np.intrinsics_to_fov(intrinsics))
@@ -167,10 +198,11 @@ def predict(image_bytes: bytes, suffix: str, model_name: str, settings: dict) ->
         "depth.exr": _exr(depth),
         "mask.png": _png((mask * 255).astype(np.uint8)),
         "points.exr": _exr(points),
-        "normal.png": _png(colorize_normal(normal)),
         "fov.json": json.dumps({"fov_x": round(fov_x, 2), "fov_y": round(fov_y, 2)}).encode(),
     }
-    if settings["per_step"]:
+    if normal is not None:
+        files["normal.png"] = _png(colorize_normal(normal))
+    if per_step:
         for i, step_depth in enumerate(output["depth_per_step"]):
             step_depth = step_depth.cpu().numpy()
             files[f"steps/depth_vis_{i}.png"] = _png(colorize_depth(step_depth))
@@ -179,16 +211,19 @@ def predict(image_bytes: bytes, suffix: str, model_name: str, settings: dict) ->
     # upstream's mesh and point cloud, in its OpenGL convention (y up, z backward)
     mask_cleaned = mask & ~utils3d.np.depth_map_edge(depth, rtol=settings["threshold"])
     if settings["save_glb"] or settings["save_ply"]:
-        faces, vertices, vertex_colors, vertex_uvs, vertex_normals = utils3d.np.build_mesh_from_map(
-            points,
-            image.astype(np.float32) / 255,
-            utils3d.np.uv_map(height, width),
-            normal,
-            mask=mask_cleaned,
-            tri=True,
-        )
+        # without normals, as upstream: the mesh has none, and build_mesh_from_map returns four
+        maps = [points, image.astype(np.float32) / 255, utils3d.np.uv_map(height, width)]
+        if normal is None:
+            faces, vertices, vertex_colors, vertex_uvs = utils3d.np.build_mesh_from_map(
+                *maps, mask=mask_cleaned, tri=True
+            )
+            vertex_normals = None
+        else:
+            faces, vertices, vertex_colors, vertex_uvs, vertex_normals = (
+                utils3d.np.build_mesh_from_map(*maps, normal, mask=mask_cleaned, tri=True)
+            )
+            vertex_normals = vertex_normals * [1, -1, -1]
         vertices, vertex_uvs = vertices * [1, -1, -1], vertex_uvs * [1, -1] + [0, 1]
-        vertex_normals = vertex_normals * [1, -1, -1]
         with tempfile.TemporaryDirectory() as tmp:
             if settings["save_glb"]:
                 save_glb(Path(tmp) / "mesh.glb", vertices, faces, vertex_uvs, image, vertex_normals)
@@ -204,16 +239,18 @@ def predict(image_bytes: bytes, suffix: str, model_name: str, settings: dict) ->
     step = max(1, int(np.ceil(max(height, width) / VIEWER_MAX_SIDE)))
     finite = depth[mask & np.isfinite(depth)]
     p1, p99 = np.percentile(finite, [1, 99]) if finite.size else (np.nan, np.nan)
+    viewer = {
+        "points": points[::step, ::step].astype(np.float32),
+        "mask": mask_cleaned[::step, ::step],
+        "step": step,
+        "height": height,
+        "width": width,
+    }
+    if normal is not None:
+        viewer["normal"] = normal[::step, ::step].astype(np.float32)
     return {
         "files": files,
-        "viewer": {
-            "points": points[::step, ::step].astype(np.float32),
-            "normal": normal[::step, ::step].astype(np.float32),
-            "mask": mask_cleaned[::step, ::step],
-            "step": step,
-            "height": height,
-            "width": width,
-        },
+        "viewer": viewer,
         "stats": {
             "fov_x": fov_x,
             "fov_y": fov_y,

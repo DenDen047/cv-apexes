@@ -1,9 +1,13 @@
-"""Local side of MoGe-3: upload, call Modal, save the maps and build the 3D view."""
+"""Local side of MoGe-3: upload, call Modal, save the maps and build the 3D view.
+
+The MoGe-2 page is this page with MoGe-2's checkpoints and without the refinement options.
+"""
 
 import json
 import math
 import re
 import time
+from functools import partial
 from pathlib import Path
 
 import gradio as gr
@@ -76,11 +80,13 @@ def viewer_scene(
         out_dir=out_dir,
         name=name,
         max_depth_ratio=(1 + threshold) ** step if math.isfinite(threshold) else math.inf,
-        normals=viewer["normal"],
+        # moge-2-vitl predicts no normals; the shaded look then keeps the photo's colors
+        normals=viewer.get("normal"),
     )
 
 
 def run(
+    output_folder: str,
     image_path: str | None,
     model_name: str,
     fov_x: float | None,
@@ -98,6 +104,8 @@ def run(
 
     Parameters
     ----------
+    output_folder
+        The page's folder under the output folder: ``moge_3`` or ``moge_2``.
     image_path
         The uploaded photo.
     model_name
@@ -109,7 +117,7 @@ def run(
     num_tokens
         Tokens, overriding the level; 0 or empty follows the level.
     refine_steps
-        Sparse refinement steps; 0 is the coarse prediction alone.
+        Sparse refinement steps; 0 is the coarse prediction alone. MoGe-2 has none.
     use_fp16
         Mixed precision.
     resize
@@ -151,7 +159,7 @@ def run(
     )
     wall = time.perf_counter() - begin
 
-    out_dir = runs.new_out_dir(OUTPUT_FOLDER)
+    out_dir = runs.new_out_dir(output_folder)
     for file, content in result["files"].items():
         (out_dir / file).parent.mkdir(parents=True, exist_ok=True)
         (out_dir / file).write_bytes(content)
@@ -224,9 +232,10 @@ def show(out_dir: Path) -> tuple:
         for p in sorted(out_dir.iterdir())
         if p.is_file() and not p.name.startswith(("input.", "viewer."))
     ]
+    normal = out_dir / "normal.png"
     return (
         str(out_dir / "depth_vis.png"),
-        str(out_dir / "normal.png"),
+        gr.Image(str(normal) if normal.exists() else None, visible=normal.exists()),
         summary,
         gr.File(downloads, visible=True),
         gr.Gallery(gallery, visible=bool(gallery)),
@@ -236,23 +245,40 @@ def show(out_dir: Path) -> tuple:
 
 def build() -> None:
     """Lay out this model's controls inside the current Gradio container."""
-    model_header(
-        TASK,
-        NAME,
-        LEDE,
-        PAPER,
-        CODE,
-        "MIT",
+    model_header(TASK, NAME, LEDE, PAPER, CODE, "CC BY-NC-SA 4.0, non-commercial")
+    page(
+        OUTPUT_FOLDER,
+        "v3",
+        "moge-3-vitg",
+        "ViT-G (1.25B) was used in the trial; ViT-L (370M) is faster and lighter.",
+        "Overrides the level; MoGe-3 spans 1200 (level 0) to 3600 (level 9).",
     )
+
+
+def page(output_folder: str, version: str, default: str, model_info: str, tokens_info: str) -> None:
+    """Lay out the controls and results of the MoGe-3 or the MoGe-2 page, under its header.
+
+    Parameters
+    ----------
+    output_folder
+        The page's folder under the output folder.
+    version
+        ``"v3"`` or ``"v2"``: the checkpoints listed, and whether the refinement options show.
+    default
+        The checkpoint chosen at first.
+    model_info, tokens_info
+        Help under the checkpoint choice and the token count.
+    """
+    refine = version == "v3"
     with gr.Row(equal_height=False):
         with gr.Column(scale=4, min_width=280):
             section_label("Input")
             image = gr.Image(type="filepath", label="Photo", height=320)
             model_name = gr.Radio(
-                list(remote.CHECKPOINTS),
-                value="moge-3-vitg",
+                [name for name, (*_, v) in remote.CHECKPOINTS.items() if v == version],
+                value=default,
                 label="Model",
-                info="ViT-G (1.25B) was used in the trial; ViT-L (370M) is faster and lighter.",
+                info=model_info,
             )
             fov_x = gr.Number(
                 value=None,
@@ -273,10 +299,11 @@ def build() -> None:
                     minimum=0,
                     precision=0,
                     label="Tokens (optional)",
-                    info="Overrides the level; MoGe-3 spans 1200 (level 0) to 3600 (level 9).",
+                    info=tokens_info,
                 )
                 refine_steps = gr.Number(
-                    value=remote.DEFAULT_REFINE_STEPS,
+                    value=remote.DEFAULT_REFINE_STEPS if refine else 0,
+                    visible=refine,
                     minimum=0,
                     precision=0,
                     label="Refinement steps",
@@ -309,13 +336,14 @@ def build() -> None:
                 save_ply = gr.Checkbox(value=True, label="Save point cloud (PLY)")
                 per_step = gr.Checkbox(
                     value=False,
+                    visible=refine,
                     label="Save the depth after each refinement step",
                     info="To see what the refinement changes.",
                 )
             button = gr.Button("Run", variant="primary", size="lg", elem_classes=["run-button"])
         with gr.Column(scale=6, min_width=280):
             section_label("Output")
-            saved_runs = runs.picker(OUTPUT_FOLDER)
+            saved_runs = runs.picker(output_folder)
             with gr.Row():
                 depth = gr.Image(label="Depth", height=300, interactive=False, min_width=200)
                 normal = gr.Image(label="Normals", height=300, interactive=False, min_width=200)
@@ -335,7 +363,7 @@ def build() -> None:
     view = view3d.viewer()
     scene = gr.State()
     run_event = button.click(
-        run,
+        partial(run, output_folder),
         inputs=[
             image,
             model_name,
@@ -354,6 +382,6 @@ def build() -> None:
     )
     view3d.wire(run_event, scene, display, view, look)
     loaded = runs.wire(
-        saved_runs, OUTPUT_FOLDER, show, [depth, normal, summary, files, steps, scene], run_event
+        saved_runs, output_folder, show, [depth, normal, summary, files, steps, scene], run_event
     )
     view3d.wire(loaded, scene, display, view, look)
