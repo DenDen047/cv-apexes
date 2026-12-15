@@ -13,6 +13,7 @@ from cv_apexes.models.gvhmr import ui as gvhmr
 from cv_apexes.models.moge_2 import ui as moge_2
 from cv_apexes.models.moge_3 import ui as moge_3
 from cv_apexes.models.terzi import ui as terzi
+from cv_apexes.models.wearact import ui as wearact
 
 MODELS: list[ModuleType] = [
     depth_pro_2,
@@ -24,6 +25,7 @@ MODELS: list[ModuleType] = [
     gvhmr,
     fdanyone,
     terzi,
+    wearact,
     face_anything,
     fk4world,
 ]

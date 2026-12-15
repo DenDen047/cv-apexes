@@ -164,14 +164,17 @@ def main() -> None:
     )
     output_dir = str(load_config().paths.output_dir)
     # results are served from the output folder as they are, not copied to Gradio's cache, and
-    # by URL to the viewers that load them themselves (the 3D views, 4DAnyone's orbit)
-    gr.set_static_paths([output_dir, overview.static_dir()])
+    # by URL to the viewers that load them themselves (the 3D views, 4DAnyone's orbit); a model's
+    # STATIC_DIRS hold files of its own, such as WearAct's wardrobe
+    static = [output_dir, overview.static_dir()]
+    static += [path for model in MODELS for path in getattr(model, "STATIC_DIRS", [])]
+    gr.set_static_paths(static)
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1",
         theme=build_theme(),
         css=css,
         footer_links=[],
-        allowed_paths=[output_dir, overview.static_dir()],
+        allowed_paths=static,
     )
 
 

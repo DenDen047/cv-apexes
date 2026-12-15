@@ -61,7 +61,15 @@ def label(name: str, record: dict[str, Any]) -> str:
     except ValueError:
         when = name
     parts = [when, record.get("input") or record.get("left") or ""]
-    parts.append(str(record.get("model") or record.get("mode") or record.get("camera") or ""))
+    parts.append(
+        str(
+            record.get("model")
+            or record.get("mode")
+            or record.get("camera")
+            or record.get("garment")
+            or ""
+        )
+    )
     return " · ".join(part for part in parts if part)
 
 
