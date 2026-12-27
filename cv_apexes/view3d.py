@@ -43,8 +43,8 @@ ${value && value.url ? `
     <label>Point size <input class="pc-size" type="range" min="0.25" max="4" step="0.05"
       value="1"><output>1.00</output></label>
     <span>1: neighboring points just touch, seen from the camera ·
-      ${value.count.toLocaleString()} points</span>` : `<span>Mesh through the points, cut where
-      depth jumps</span>`}
+      ${value.count.toLocaleString()} points</span>` : `<span>${value.note ||
+      'Mesh through the points, cut where depth jumps'}</span>`}
     <button class="pc-reset" type="button">Photo view</button>
   </div>
 </div>` : `<div class="pc empty">The 3D view appears here after a run.</div>`}
@@ -351,6 +351,30 @@ def saved_points_value(
     if frames is not None and len(frames) > 1:
         value |= {"frames": list(frames), "fps": fps or 10}
     return value
+
+
+def mesh_value(path: Path, fov: float, target: np.ndarray, note: str) -> dict[str, Any]:
+    """Return the viewer's value for a GLB of a model's own meshes, seen from the photo's camera.
+
+    Parameters
+    ----------
+    path
+        The GLB, in the viewer's frame (y up, the camera at the origin looking down -z).
+    fov
+        The photo's vertical field of view in degrees.
+    target
+        The point to orbit around.
+    note
+        Text under the view.
+    """
+    return {
+        "kind": "surface",
+        "url": _url(path),
+        "count": 0,
+        "fov": round(fov, 3),
+        "target": [round(float(x), 4) for x in target],
+        "note": note,
+    }
 
 
 def render(scene: Scene, display: str, shaded: bool = False) -> dict[str, Any]:
