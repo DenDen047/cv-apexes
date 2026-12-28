@@ -1,11 +1,11 @@
-"""The 3D view of a point map, for the depth models: points, or a surface through them.
+"""The 3D view: a depth model's points or a surface through them, or a model's own meshes.
 
-A small three.js viewer in a ``gr.HTML`` draws both. Points are one per pixel of the grid, and the
+A small three.js viewer in a ``gr.HTML`` draws them. Points are one per pixel of the grid, and the
 point size slider changes a shader value, so they resize as the slider moves. The surface is a GLB
 mesh through the same points. A run puts its point grid in a ``gr.State`` (a ``Scene``) and
 ``wire`` draws it; changing the display or the look writes the file again locally, without
 calling Modal. The camera starts where the photo was taken, and stays where it is when only the
-display or the look changes.
+display or the look changes. Points and meshes can also be sequences, which the viewer plays.
 """
 
 import time
@@ -31,7 +31,7 @@ THREE = "https://esm.sh/three@0.160.0"
 TEMPLATE = """
 ${value && value.url ? `
 <div class="pc" data-kind="${value.kind}" data-url="${value.url}" data-count="${value.count}"
-  data-fov="${value.fov}" data-target="${value.target.join(',')}"
+  data-faces="${value.faces || 0}" data-fov="${value.fov}" data-target="${value.target.join(',')}"
   data-frames="${(value.frames || []).join(',')}" data-fps="${value.fps || 10}">
   <div class="pc-stage"></div>
   <div class="pc-bar">
@@ -89,6 +89,10 @@ function dispose() {
   state.view = null;
 }
 
+function frameCounts(box) {
+  return box.dataset.frames ? box.dataset.frames.split(',').map(Number) : [];
+}
+
 async function pointsObject(THREE, box, data) {
   const n = Number(box.dataset.count);
   const geometry = new THREE.BufferGeometry();
@@ -100,10 +104,34 @@ async function pointsObject(THREE, box, data) {
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
   });
-  return { object: new THREE.Points(geometry, material), material };
+  const counts = frameCounts(box);
+  const starts = counts.map((_, i) => counts.slice(0, i).reduce((a, b) => a + b, 0));
+  const setFrame = (i) => geometry.setDrawRange(starts[i], counts[i]);
+  return { object: new THREE.Points(geometry, material), material, setFrame };
 }
 
-async function surfaceObject(THREE, data) {
+// one mesh that moves: every frame's positions, then the triangles and the vertex colors
+async function meshObject(THREE, box, data) {
+  const n = Number(box.dataset.count), faces = Number(box.dataset.faces);
+  const end = data.byteLength - n * 3 - faces * 12;
+  const positions = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', positions);
+  geometry.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(data, end + faces * 12, n * 3), 3, true));
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data, end, faces * 3), 1));
+  const setFrame = (i) => {
+    positions.array.set(new Float32Array(data, i * n * 12, n * 3));
+    positions.needsUpdate = true;
+    geometry.computeVertexNormals();
+  };
+  setFrame(0);
+  const object = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial(
+    { vertexColors: true, roughness: 0.6, side: THREE.DoubleSide }));
+  object.frustumCulled = false;  // its bounds are the first frame's
+  return { object, material: null, setFrame };
+}
+
+async function surfaceObject(THREE, box, data) {
   const { GLTFLoader } = await import(THREE_URL + '/examples/jsm/loaders/GLTFLoader.js');
   const gltf = await new GLTFLoader().parseAsync(data, '');
   return { object: gltf.scene, material: null };
@@ -119,8 +147,8 @@ async function build(box) {
   ]);
   const data = await (await fetch(url)).arrayBuffer();
   if (state.url !== url) return;  // a newer result arrived meanwhile
-  const { object, material } = box.dataset.kind === 'points'
-    ? await pointsObject(THREE, box, data) : await surfaceObject(THREE, data);
+  const make = { points: pointsObject, mesh: meshObject, surface: surfaceObject };
+  const { object, material, setFrame } = await make[box.dataset.kind](THREE, box, data);
   if (state.url !== url) return;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1f2229);
@@ -169,16 +197,15 @@ async function build(box) {
   const observer = new ResizeObserver(resize);
   observer.observe(stage);
   state.view = { renderer, controls, scene, material, observer, render, photoView };
-  // frames of a sequence: one after the other in the buffers, drawn one at a time
-  const counts = box.dataset.frames ? box.dataset.frames.split(',').map(Number) : [];
+  // frames of a sequence: one after the other in the file, drawn one at a time
+  const counts = frameCounts(box);
   if (counts.length > 1) {
-    const starts = counts.map((_, i) => counts.slice(0, i).reduce((a, b) => a + b, 0));
     const frameSlider = box.querySelector('.pc-frame');
     const frameLabel = box.querySelector('.pc-frame-label');
     let frame = 0;
     const show = (i) => {
       frame = (i + counts.length) % counts.length;
-      object.geometry.setDrawRange(starts[frame], counts[frame]);
+      setFrame(frame);
       frameSlider.value = frame;
       frameLabel.textContent = `${frame + 1} / ${counts.length}`;
       render();
@@ -374,6 +401,62 @@ def mesh_value(path: Path, fov: float, target: np.ndarray, note: str) -> dict[st
         "fov": round(fov, 3),
         "target": [round(float(x), 4) for x in target],
         "note": note,
+    }
+
+
+def write_moving_mesh(
+    path: Path, vertices: np.ndarray, faces: np.ndarray, colors: np.ndarray
+) -> None:
+    """Write a mesh whose vertices move for the viewer.
+
+    Parameters
+    ----------
+    path
+        The ``.bin`` file: float32 positions ``(T, V, 3)``, uint32 triangles ``(F, 3)`` and uint8
+        colors ``(V, 3)``, one after the other.
+    vertices
+        ``(T, V, 3)`` in the viewer's frame (y up, the camera at the origin looking down -z).
+    faces
+        ``(F, 3)`` triangles, the same for every frame.
+    colors
+        ``(V, 3)`` uint8 sRGB.
+    """
+    linear = np.round((colors / 255) ** 2.2 * 255)  # three.js reads vertex colors as linear light
+    with path.open("wb") as f:
+        f.write(np.ascontiguousarray(vertices, dtype=np.float32).tobytes())
+        f.write(np.ascontiguousarray(faces, dtype=np.uint32).tobytes())
+        f.write(linear.astype(np.uint8).tobytes())
+
+
+def moving_mesh_value(
+    path: Path,
+    shape: tuple[int, int, int],
+    fps: float | None,
+    fov: float,
+    target: np.ndarray,
+    note: str,
+) -> dict[str, Any]:
+    """Return the viewer's value for a file ``write_moving_mesh`` wrote.
+
+    Parameters
+    ----------
+    path
+        The ``.bin`` file.
+    shape
+        The number of frames, vertices and triangles in it.
+    fps
+        The playback rate; unused for a single frame.
+    fov, target, note
+        As for ``mesh_value``.
+    """
+    frames, count, faces = shape
+    value = mesh_value(path, fov, target, note)
+    return value | {
+        "kind": "mesh",
+        "count": count,
+        "faces": faces,
+        "frames": [count] * frames,
+        "fps": fps or 10,
     }
 
 

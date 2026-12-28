@@ -13,3 +13,9 @@ matches = "cv_apexes/models/terzi/prompthmr.py"
 
 [sub-config.errors]
 missing-import = false
+
+[[sub-config]]
+matches = "cv_apexes/models/gnm_head/tflite_jax.py"
+
+[sub-config.errors]
+missing-import = false
