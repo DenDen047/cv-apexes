@@ -16,6 +16,7 @@ from cv_apexes.models.moge_3 import ui as moge_3
 from cv_apexes.models.terzi import ui as terzi
 from cv_apexes.models.unibody import ui as unibody
 from cv_apexes.models.wearact import ui as wearact
+from cv_apexes.models.worldmirror_3 import ui as worldmirror_3
 
 MODELS: list[ModuleType] = [
     depth_pro_2,
@@ -31,6 +32,7 @@ MODELS: list[ModuleType] = [
     wearact,
     gnm_head,
     face_anything,
+    worldmirror_3,
     fk4world,
 ]
 
