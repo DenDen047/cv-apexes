@@ -5,7 +5,9 @@ point size slider changes a shader value, so they resize as the slider moves. Th
 mesh through the same points. A run puts its point grid in a ``gr.State`` (a ``Scene``) and
 ``wire`` draws it; changing the display or the look writes the file again locally, without
 calling Modal. The camera starts where the photo was taken, and stays where it is when only the
-display or the look changes. Points and meshes can also be sequences, which the viewer plays.
+display or the look changes. Points and meshes can also be sequences, which the viewer plays. The
+view can also draw the cameras a model estimated, as frustums shaped by their intrinsics; it then
+starts from behind and above them, so that they are in view.
 """
 
 import time
@@ -32,7 +34,8 @@ TEMPLATE = """
 ${value && value.url ? `
 <div class="pc" data-kind="${value.kind}" data-url="${value.url}" data-count="${value.count}"
   data-faces="${value.faces || 0}" data-fov="${value.fov}" data-target="${value.target.join(',')}"
-  data-frames="${(value.frames || []).join(',')}" data-fps="${value.fps || 10}">
+  data-frames="${(value.frames || []).join(',')}" data-fps="${value.fps || 10}"
+  data-cameras="${(value.cameras || []).join(',')}">
   <div class="pc-stage"></div>
   <div class="pc-bar">
     ${value.frames && value.frames.length > 1 ? `
@@ -45,7 +48,13 @@ ${value && value.url ? `
     <span>1: neighboring points just touch, seen from the camera ·
       ${value.count.toLocaleString()} points</span>` : `<span>${value.note ||
       'Mesh through the points, cut where depth jumps'}</span>`}
-    <button class="pc-reset" type="button">Photo view</button>
+    ${value.cameras ? `<label><input class="pc-cameras" type="checkbox" checked> Cameras</label>
+    <label>Size <input class="pc-camera-size" type="range" min="0.25" max="4" step="0.05"
+      value="1"></label>` : ''}
+    <span class="pc-views">
+      ${value.cameras ? '<button class="pc-overview" type="button">Overview</button>' : ''}
+      <button class="pc-reset" type="button">Photo view</button>
+    </span>
   </div>
 </div>` : `<div class="pc empty">The 3D view appears here after a run.</div>`}
 """
@@ -56,7 +65,8 @@ JS = (
 const THREE_URL = '"""
     + THREE
     + """';
-const state = { scale: 1, url: null, view: null, camera: null, timer: null };
+const state = { scale: 1, url: null, view: null, camera: null, timer: null, cameras: true,
+  cameraScale: 1 };
 const VERTEX = `
   attribute float footprint;
   attribute vec3 rgb;
@@ -137,6 +147,116 @@ async function surfaceObject(THREE, box, data) {
   return { object: gltf.scene, material: null };
 }
 
+// The estimated cameras as frustums, colored from the first (blue) to the last (red). Each comes
+// as 15 numbers: its center and the corners of its frame (top left, top right, bottom right,
+// bottom left), which hold its rotation and its intrinsics. A triangle marks the top.
+async function camerasObject(THREE, box, target) {
+  const [{ LineSegments2 }, { LineSegmentsGeometry }, { LineMaterial }] = await Promise.all(
+    ['LineSegments2', 'LineSegmentsGeometry', 'LineMaterial'].map(
+      (name) => import(THREE_URL + '/examples/jsm/lines/' + name + '.js')));
+  const values = box.dataset.cameras.split(',').map(Number);
+  const frustums = [];
+  for (let i = 0; i < values.length; i += 15) {
+    frustums.push([0, 3, 6, 9, 12].map((k) => new THREE.Vector3().fromArray(values, i + k)));
+  }
+  // where they look on average, the point between them and the scene, and how far all that reaches
+  const forward = new THREE.Vector3(), middle = new THREE.Vector3();
+  for (const [center, a, b, c, d] of frustums) {
+    middle.add(center);
+    forward.add(a.clone().add(b).add(c).add(d).divideScalar(4).sub(center).normalize());
+  }
+  middle.divideScalar(frustums.length);
+  const [first, one, , three] = frustums[0];
+  if (forward.length() < 0.3 * frustums.length) {  // they look all around: use the first one
+    forward.copy(one).add(three).divideScalar(2).sub(first);
+  }
+  forward.normalize();
+  const focus = middle.clone().add(target).divideScalar(2);
+  const radius = Math.max(target.distanceTo(focus),
+    ...frustums.map(([center]) => center.distanceTo(focus)));
+  // at size 1 every frame is drawn at the same distance from its center: a share of the scene,
+  // less for the many cameras of a video, which would hide each other
+  const depth = one.clone().add(three).divideScalar(2).distanceTo(first);
+  const share = 0.12 * Math.max(Math.min(1, Math.sqrt(12 / frustums.length)), 0.25);
+  const unit = share * radius / (depth || 1);
+
+  const lineMaterials = [
+    new LineMaterial({ vertexColors: true, linewidth: 2 }),
+    // the parts behind the scene show through faintly
+    new LineMaterial({ vertexColors: true, linewidth: 2, transparent: true, opacity: 0.25,
+      depthTest: false, depthWrite: false }),
+  ];
+  const faceMaterials = [0.1, 0.35].map((opacity) => new THREE.MeshBasicMaterial({ transparent: true,
+    vertexColors: true, opacity, side: THREE.DoubleSide, depthWrite: false }));
+  const group = new THREE.Group(), own = new THREE.Group(), others = new THREE.Group();
+  group.add(own, others);
+  group.visible = state.cameras;
+
+  // corners as indices into [center, 4 corners, 3 points of the top mark]
+  const EDGES = [0, 1, 0, 2, 0, 3, 0, 4, 1, 2, 2, 3, 3, 4, 4, 1, 5, 6, 6, 7, 7, 5];
+  const SIDES = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1], FRAME = [1, 2, 3, 1, 3, 4, 5, 6, 7];
+  const fill = (parent, start, end) => {
+    const parts = [EDGES, SIDES, FRAME].map((order) => ({ order, positions: [], colors: [] }));
+    for (let i = start; i < end; i++) {
+      const [center, ...corners] = frustums[i];
+      const [a, b, c, d] = corners.map((corner) =>
+        corner.clone().sub(center).multiplyScalar(unit * state.cameraScale).add(center));
+      const up = a.clone().sub(d), top = (x) => a.clone().lerp(b, x).addScaledVector(up, 0.06);
+      const points = [center, a, b, c, d, top(0.35), top(0.65), top(0.5).addScaledVector(up, 0.2)];
+      const color = new THREE.Color().setHSL(
+        0.6 * (1 - i / Math.max(frustums.length - 1, 1)), 0.9, 0.6);
+      for (const part of parts) {
+        for (const k of part.order) {
+          part.positions.push(...points[k].toArray());
+          part.colors.push(color.r, color.g, color.b);
+        }
+      }
+    }
+    if (!parts[0].positions.length) return;
+    const lines = new LineSegmentsGeometry();
+    lines.setPositions(parts[0].positions);
+    lines.setColors(parts[0].colors);
+    lineMaterials.forEach((material) => parent.add(new LineSegments2(lines, material)));
+    parts.slice(1).forEach(({ positions, colors }, k) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      parent.add(new THREE.Mesh(geometry, faceMaterials[k]));
+    });
+  };
+  const draw = () => {
+    for (const parent of [own, others]) {
+      parent.children.forEach((child) => child.geometry.dispose());
+      parent.clear();
+    }
+    fill(own, 0, 1);
+    fill(others, 1, frustums.length);
+  };
+  draw();
+  return {
+    group,
+    draw,
+    resize: (width, height) => lineMaterials.forEach((m) => m.resolution.set(width, height)),
+    // seen from the first camera itself, its own frame and the others' faces would only cover the
+    // picture
+    before: (camera) => {
+      const away = camera.position.distanceTo(first) > 0.05 * radius;
+      own.visible = away;
+      others.children.forEach((child) => { if (!child.isLineSegments2) child.visible = away; });
+    },
+    // from behind and above the cameras, a little to the side, with them and the scene in view
+    overview: (camera, controls) => {
+      const side = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+      const from = forward.clone().multiplyScalar(-1).addScaledVector(camera.up, 0.6)
+        .addScaledVector(side, 0.6).normalize();
+      const half = THREE.MathUtils.degToRad(camera.fov) / 2;
+      camera.position.copy(focus).addScaledVector(from, 1.1 * radius / Math.sin(half));
+      controls.target.copy(focus);
+      controls.update();
+    },
+  };
+}
+
 async function build(box) {
   const url = box.dataset.url;
   state.url = url;
@@ -161,20 +281,35 @@ async function build(box) {
   const stage = box.querySelector('.pc-stage');
   const target = new THREE.Vector3(...box.dataset.target.split(',').map(Number));
   const distance = target.length() || 1;
+  const cameras = box.dataset.cameras ? await camerasObject(THREE, box, target) : null;
+  if (state.url !== url) return;
+  if (cameras) {
+    scene.add(cameras.group);
+    box.querySelector('.pc-cameras').checked = state.cameras;
+    box.querySelector('.pc-camera-size').value = state.cameraScale;
+  }
   const camera = new THREE.PerspectiveCamera(Number(box.dataset.fov), 1, distance / 1000, distance * 1000);
   camera.add(sun);  // the light moves with the camera, from its upper left
   scene.add(camera);
-  const renderer = new THREE.WebGLRenderer({ antialias: box.dataset.kind !== 'points' });
+  const renderer = new THREE.WebGLRenderer({ antialias: box.dataset.kind !== 'points' || !!cameras });
   renderer.setPixelRatio(window.devicePixelRatio);
   stage.appendChild(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.rotateSpeed = 0.4;  // the default turns half a circle for a drag of half the height
-  const render = () => renderer.render(scene, camera);
+  const render = () => {
+    if (cameras) cameras.before(camera);
+    renderer.render(scene, camera);
+  };
   const photoView = () => {
     state.camera = null;
     camera.position.set(0, 0, 0);  // where the photo was taken
     controls.target.copy(target);
     controls.update();
+    render();
+  };
+  const overview = () => {
+    state.camera = null;
+    cameras.overview(camera, controls);
     render();
   };
   const resize = () => {
@@ -183,6 +318,7 @@ async function build(box) {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    if (cameras) cameras.resize(width, height);
     if (material) {
       const fov = THREE.MathUtils.degToRad(camera.fov);
       material.uniforms.projScale.value = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(fov / 2));
@@ -196,7 +332,8 @@ async function build(box) {
   });
   const observer = new ResizeObserver(resize);
   observer.observe(stage);
-  state.view = { renderer, controls, scene, material, observer, render, photoView };
+  state.view = { renderer, controls, scene, material, observer, render, photoView, overview,
+    cameras };
   // frames of a sequence: one after the other in the file, drawn one at a time
   const counts = frameCounts(box);
   if (counts.length > 1) {
@@ -231,6 +368,8 @@ async function build(box) {
     controls.target.fromArray(state.camera.orbit);
     controls.update();
     render();
+  } else if (cameras) {
+    overview();
   } else {
     photoView();
   }
@@ -248,6 +387,22 @@ element.addEventListener('input', (e) => {
     state.view.show(Number(e.target.value));
     return;
   }
+  if (e.target.classList.contains('pc-cameras')) {
+    state.cameras = e.target.checked;
+    if (state.view && state.view.cameras) {
+      state.view.cameras.group.visible = state.cameras;
+      state.view.render();
+    }
+    return;
+  }
+  if (e.target.classList.contains('pc-camera-size')) {
+    state.cameraScale = Number(e.target.value);
+    if (state.view && state.view.cameras) {
+      state.view.cameras.draw();
+      state.view.render();
+    }
+    return;
+  }
   if (!e.target.classList.contains('pc-size')) return;
   state.scale = Number(e.target.value);
   e.target.parentElement.querySelector('output').textContent = state.scale.toFixed(2);
@@ -258,6 +413,7 @@ element.addEventListener('input', (e) => {
 });
 element.addEventListener('click', (e) => {
   if (e.target.classList.contains('pc-reset') && state.view) state.view.photoView();
+  if (e.target.classList.contains('pc-overview') && state.view) state.view.overview();
   if (e.target.classList.contains('pc-play') && state.view && state.view.play) {
     if (state.timer) {
       clearInterval(state.timer);
@@ -284,15 +440,18 @@ CSS = f"""
 .pc-bar label {{ display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
   color: var(--body-text-color); }}
 .pc-bar .pc-size {{ width: 220px; accent-color: var(--accent); }}
+.pc-bar .pc-cameras {{ accent-color: var(--accent); }}
+.pc-bar .pc-camera-size {{ width: 110px; accent-color: var(--accent); }}
 .pc-bar output {{ font-family: var(--font-mono); font-weight: 400; min-width: 3em; }}
 .pc-bar .pc-frame {{ width: 200px; accent-color: var(--accent); }}
 .pc-bar .pc-frame-label {{ font-family: var(--font-mono); min-width: 5em; }}
 .pc-bar .pc-play {{ padding: 4px 12px; border: 1px solid var(--border-color-primary);
   border-radius: 4px; background: var(--background-fill-secondary); color: var(--body-text-color);
   font-size: 12px; }}
-.pc-bar .pc-reset {{ margin-left: auto; padding: 4px 12px; border: 1px solid
-  var(--border-color-primary); border-radius: 4px; background: var(--background-fill-secondary);
-  color: var(--body-text-color); font-size: 12px; }}
+.pc-bar .pc-views {{ margin-left: auto; display: flex; gap: 8px; }}
+.pc-bar .pc-views button {{ margin: 0; padding: 4px 12px; border: 1px solid var(--border-color-primary);
+  border-radius: 4px; background: var(--background-fill-secondary); color: var(--body-text-color);
+  font-size: 12px; }}
 """
 
 
@@ -359,7 +518,9 @@ def points_value(
     -------
     dict[str, Any]
         ``kind``, ``url``, ``count`` and, for a sequence, ``frames`` and ``fps``; the caller adds
-        ``fov`` (vertical, degrees) and ``target`` (the point to orbit around).
+        ``fov`` (vertical, degrees) and ``target`` (the point to orbit around), and may add
+        ``cameras``: 15 numbers for each camera to draw, its center and the four corners of its
+        frame from the top left clockwise, in the viewer's frame.
     """
     positions = np.ascontiguousarray(cloud["positions"], dtype=np.float32)
     with path.open("wb") as f:
