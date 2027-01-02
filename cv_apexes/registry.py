@@ -13,6 +13,7 @@ from cv_apexes.models.gnm_head import ui as gnm_head
 from cv_apexes.models.gvhmr import ui as gvhmr
 from cv_apexes.models.moge_2 import ui as moge_2
 from cv_apexes.models.moge_3 import ui as moge_3
+from cv_apexes.models.moge_4d import ui as moge_4d
 from cv_apexes.models.terzi import ui as terzi
 from cv_apexes.models.unibody import ui as unibody
 from cv_apexes.models.wearact import ui as wearact
@@ -33,6 +34,7 @@ MODELS: list[ModuleType] = [
     gnm_head,
     face_anything,
     worldmirror_3,
+    moge_4d,
     fk4world,
 ]
 
