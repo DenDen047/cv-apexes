@@ -175,6 +175,7 @@ def main() -> None:
         css=css,
         footer_links=[],
         allowed_paths=static,
+        show_error=True,  # say what went wrong, not only that something did
     )
 
 
