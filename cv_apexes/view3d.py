@@ -35,6 +35,7 @@ ${value && value.url ? `
 <div class="pc" data-kind="${value.kind}" data-url="${value.url}" data-count="${value.count}"
   data-faces="${value.faces || 0}" data-fov="${value.fov}" data-target="${value.target.join(',')}"
   data-frames="${(value.frames || []).join(',')}" data-fps="${value.fps || 10}"
+  data-still="${value.still || 0}"
   data-cameras="${(value.cameras || []).join(',')}">
   <div class="pc-stage"></div>
   <div class="pc-bar">
@@ -115,9 +116,18 @@ async function pointsObject(THREE, box, data) {
     fragmentShader: FRAGMENT,
   });
   const counts = frameCounts(box);
-  const starts = counts.map((_, i) => counts.slice(0, i).reduce((a, b) => a + b, 0));
+  const still = Number(box.dataset.still);
+  const starts = counts.map((_, i) => counts.slice(0, i).reduce((a, b) => a + b, still));
   const setFrame = (i) => geometry.setDrawRange(starts[i], counts[i]);
-  return { object: new THREE.Points(geometry, material), material, setFrame };
+  const object = new THREE.Group();
+  object.add(new THREE.Points(geometry, material));
+  if (still && counts.length > 1) {  // the points that every frame shows, from the same buffers
+    const rest = new THREE.BufferGeometry();
+    Object.entries(geometry.attributes).forEach(([name, values]) => rest.setAttribute(name, values));
+    rest.setDrawRange(0, still);
+    object.add(new THREE.Points(rest, material));
+  }
+  return { object, material, setFrame };
 }
 
 // one mesh that moves: every frame's positions, then the triangles and the vertex colors
@@ -180,6 +190,8 @@ async function camerasObject(THREE, box, target) {
   const share = 0.12 * Math.max(Math.min(1, Math.sqrt(12 / frustums.length)), 0.25);
   const unit = share * radius / (depth || 1);
 
+  const crowded = frustums.slice(1).some(([center]) => center.distanceTo(first) < 0.05 * radius);
+
   const lineMaterials = [
     new LineMaterial({ vertexColors: true, linewidth: 2 }),
     // the parts behind the scene show through faintly
@@ -238,10 +250,11 @@ async function camerasObject(THREE, box, target) {
     draw,
     resize: (width, height) => lineMaterials.forEach((m) => m.resolution.set(width, height)),
     // seen from the first camera itself, its own frame and the others' faces would only cover the
-    // picture
+    // picture, and so would the frames of cameras right next to it, as in a video
     before: (camera) => {
       const away = camera.position.distanceTo(first) > 0.05 * radius;
       own.visible = away;
+      others.visible = away || !crowded;
       others.children.forEach((child) => { if (!child.isLineSegments2) child.visible = away; });
     },
     // from behind and above the cameras, a little to the side, with them and the scene in view
@@ -520,7 +533,8 @@ def points_value(
         ``kind``, ``url``, ``count`` and, for a sequence, ``frames`` and ``fps``; the caller adds
         ``fov`` (vertical, degrees) and ``target`` (the point to orbit around), and may add
         ``cameras``: 15 numbers for each camera to draw, its center and the four corners of its
-        frame from the top left clockwise, in the viewer's frame.
+        frame from the top left clockwise, in the viewer's frame. With ``still``, a sequence's
+        file starts with that many points that every frame shows, before those of ``frames``.
     """
     positions = np.ascontiguousarray(cloud["positions"], dtype=np.float32)
     with path.open("wb") as f:
